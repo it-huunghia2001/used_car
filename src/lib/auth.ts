@@ -1,13 +1,9 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
-/* eslint-disable @typescript-eslint/no-explicit-any */
 // lib/auth.ts
 import { db } from "./db";
 import { apiRequest } from "./api";
 import { jwtVerify } from "jose";
-
-// ✅ SỬA TẠI ĐÂY: Chuyển string sang Uint8Array
-const JWT_SECRET_STR = process.env.JWT_SECRET || "super-secret-key";
-const JWT_SECRET = new TextEncoder().encode(JWT_SECRET_STR);
+import { getJwtSecret } from "./jwt-secret";
 
 const APP_NAME = "used-car";
 
@@ -39,7 +35,7 @@ export async function logout() {
 export async function getUserFromToken(token: string) {
   try {
     // 1. Giải mã bằng jose
-    const { payload } = await jwtVerify(token, JWT_SECRET);
+    const { payload } = await jwtVerify(token, getJwtSecret());
     const data = payload as unknown as TokenPayload;
 
     // 2. Kiểm tra định danh App

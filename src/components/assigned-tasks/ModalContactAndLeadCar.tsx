@@ -7,19 +7,17 @@ import {
   Form,
   Input,
   DatePicker,
-  Space,
   Typography,
-  Divider,
   ConfigProvider,
   Select,
   Tag,
 } from "antd";
 import {
   MessageOutlined,
-  UserOutlined,
   BellOutlined,
   FireOutlined,
 } from "@ant-design/icons";
+import { ModalTitle } from "@/components/workspace/ui";
 import dayjs from "dayjs";
 // Import locale tiếng Việt để hiển thị Thứ/Tháng thân thiện
 import viVN from "antd/locale/vi_VN";
@@ -27,7 +25,6 @@ import "dayjs/locale/vi";
 
 dayjs.locale("vi");
 
-const { Text } = Typography;
 const { Option } = Select;
 interface ModalContactProps {
   isOpen: boolean;
@@ -132,20 +129,23 @@ export default function ModalContactAndLeadCar({
 
       <Modal
         title={
-          <Space>
-            <div className="p-2 bg-indigo-100 rounded-lg">
-              <MessageOutlined className="text-indigo-600 flex" />
-            </div>
-            <span className="font-bold text-slate-700">GHI NHẬN TƯƠNG TÁC</span>
-          </Space>
-        }
+          <ModalTitle
+            icon={<MessageOutlined />}
+            title="Ghi nhận tương tác"
+            subtitle={
+              (selectedLead?.customer?.fullName || selectedLead?.fullName || "Khách chưa định danh") +
+              ((selectedLead?.customer?.phone || selectedLead?.phone)
+                ? ` · ${selectedLead?.customer?.phone || selectedLead?.phone}`
+                : "")
+            }
+          />
+      }
         open={isOpen}
         onOk={handleSubmit}
         onCancel={onClose}
         confirmLoading={loading}
         okText="Lưu nhật ký"
-        cancelText="Hủy bỏ"
-        okButtonProps={{ className: "bg-indigo-600 h-10 px-6 rounded-lg" }}
+        cancelText="Hủy"
         centered
         width={500}
         // Cho phép các thành phần lơ lửng thoát ra ngoài giới hạn Modal
@@ -157,33 +157,6 @@ export default function ModalContactAndLeadCar({
           className="mt-4"
           initialValues={{ nextContactAt: null }}
         >
-          {/* Header thông tin khách hàng */}
-          <div className="mb-6 p-4 bg-slate-50 rounded-xl border border-slate-100 flex justify-between items-center shadow-sm">
-            <Space>
-              <div className="w-10 h-10 bg-white rounded-full flex items-center justify-center border border-slate-200">
-                <UserOutlined className="text-indigo-500 text-lg" />
-              </div>
-              <div>
-                <div className="text-[10px] text-slate-400 uppercase font-black tracking-widest">
-                  Khách hàng
-                </div>
-                <Text strong className="text-indigo-900 block leading-tight">
-                  {selectedLead?.customer?.fullName ||
-                    selectedLead?.fullName ||
-                    "Khách chưa định danh"}
-                </Text>
-              </div>
-            </Space>
-            <div className="text-right">
-              <div className="text-[10px] text-slate-400 uppercase font-black tracking-widest leading-none mb-1">
-                Liên hệ
-              </div>
-              <Text className="text-slate-600 font-medium">
-                {selectedLead?.customer?.phone || selectedLead?.phone || "---"}
-              </Text>
-            </div>
-          </div>
-
           {/* TRƯỜNG MỚI: TRẠNG THÁI KHÁCH HÀNG */}
           <Form.Item
             name="urgencyLevel"
@@ -203,19 +176,16 @@ export default function ModalContactAndLeadCar({
               suffixIcon={<FireOutlined />}
             >
               <Option value="HOT">
-                <Tag color="error" className="font-bold">
-                  HOT
-                </Tag>
+                <Tag color="error" className="font-bold">HOT</Tag>
+                <span className="text-gray-500 text-xs">Sắp chốt, cần ưu tiên</span>
               </Option>
               <Option value="WARM">
-                <Tag color="warning" className="font-bold">
-                  WARM
-                </Tag>
+                <Tag color="warning" className="font-bold">WARM</Tag>
+                <span className="text-gray-500 text-xs">Quan tâm, đang cân nhắc</span>
               </Option>
               <Option value="COOL">
-                <Tag color="default" className="font-bold">
-                  COOL
-                </Tag>
+                <Tag color="default" className="font-bold">COOL</Tag>
+                <span className="text-gray-500 text-xs">Chưa có nhu cầu rõ</span>
               </Option>
             </Select>
           </Form.Item>
@@ -240,17 +210,8 @@ export default function ModalContactAndLeadCar({
             />
           </Form.Item>
 
-          <Divider className="my-6">
-            <Text
-              type="secondary"
-              className="text-[11px] uppercase font-bold px-2 text-slate-400"
-            >
-              Nhắc hẹn gọi lại
-            </Text>
-          </Divider>
-
           {/* Section nhắc hẹn - Khu vực quan trọng */}
-          <div className="bg-amber-50/50 p-4 rounded-xl border border-dashed border-amber-200 overflow-visible">
+          <div className="bg-amber-50/50 p-4 rounded-lg border border-amber-200 overflow-visible">
             <div className="flex items-center gap-2 mb-4 text-amber-700 font-bold">
               <BellOutlined />
               <span>Lên lịch chăm sóc tiếp theo</span>
@@ -284,7 +245,7 @@ export default function ModalContactAndLeadCar({
                   },
                 }}
                 showTime={{ format: "HH:mm", minuteStep: 15 }}
-                format="YYYY-MM-DD HH:mm"
+                format="HH:mm DD/MM/YYYY"
                 size="large"
                 inputReadOnly // Ngăn hiện bàn phím điện thoại
                 needConfirm={true} // Bắt buộc bấm OK để xác nhận (tránh chạm nhầm)

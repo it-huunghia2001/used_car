@@ -1,23 +1,16 @@
-/* eslint-disable @next/next/no-img-element */
-/* eslint-disable @typescript-eslint/no-unused-vars */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
+import { Button, Tabs, message, Skeleton, Empty, Tooltip, Pagination } from "antd";
 import {
-  Button,
-  Card,
-  Typography,
-  Tabs,
-  Badge,
-  message,
-  Segmented,
-  Skeleton,
-  Empty,
-} from "antd";
-import { TeamOutlined, UserAddOutlined } from "@ant-design/icons";
+  AuditOutlined,
+  ReloadOutlined,
+  ScheduleOutlined,
+  TeamOutlined,
+  UserAddOutlined,
+} from "@ant-design/icons";
 
-// --- ACTIONS ---
 import {
   getMyTasksAction,
   getAvailableCars,
@@ -35,441 +28,351 @@ import { getMeAction } from "@/actions/user-actions";
 import { getBuyReasons } from "@/actions/sell-reason-actions";
 import dayjs from "@/lib/dayjs";
 
-// --- SUB-COMPONENTS ---
-import { FilterBar } from "./FilterBar"; // Copy code FilterBar mình gửi lúc nãy vào file này
-import { TaskCard } from "./TaskCard"; // Copy code TaskCard mình gửi lúc nãy vào file này
+import { EMPTY_FILTERS, FilterBar, type WorkFilters } from "./FilterBar";
+import { TaskCard, type TaskAction } from "@/components/workspace/TaskCard";
 
-// --- MODALS ---
 import ModalApproveTransaction from "@/components/assigned-tasks/ModalApproveTransaction";
 import ModalLoseLead from "@/components/assigned-tasks/ModalLoseLead";
 import ModalContactAndLeadCar from "@/components/assigned-tasks/ModalContactAndLeadCar";
 import ModalDetailCustomer from "@/components/assigned-tasks/modal-detail/ModalDetailCustomer";
 import ModalSelfAddCustomer from "@/components/assigned-tasks/ModalSelfAddCustomer";
-import { UrgencyType } from "@prisma/client";
+import { FilterChips, PageHeader, errorText, useNow } from "@/components/workspace/ui";
 
-const { Title, Text } = Typography;
-interface MetaData {
-  inventory: any[];
-  carModels: any[];
-  currentUser: any;
-  notSeenReasons: any[];
-  sellReasons: any[];
-  buyReasons: any[];
-  staffs: any[];
-  loseReasons: any[];
-}
+type ModalKey = "detail" | "contact" | "approve" | "lose" | "add" | null;
+const PAGE_SIZE = 15;
+
 export default function AssignedTasksPage() {
   const [messageApi, contextHolder] = message.useMessage();
-  const [loading, setLoading] = useState(false);
-  const [activeView, setActiveView] = useState("TASKS");
+  const now = useNow();
 
-  // --- DATA STATES ---
+  const [activeView, setActiveView] = useState<"TASKS" | "CUSTOMERS">("TASKS");
+  const [loading, setLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
   const [tasks, setTasks] = useState<any[]>([]);
   const [customers, setCustomers] = useState<any[]>([]);
-  const [selectedLead, setSelectedLead] = useState<any>(null);
   const [reasons, setReasons] = useState<any[]>([]);
-  const [metaData, setMetaData] = useState<MetaData>({
-    inventory: [],
-    carModels: [],
-    currentUser: null,
-    notSeenReasons: [],
-    sellReasons: [],
-    buyReasons: [],
-    staffs: [],
-    loseReasons: [],
+  const [meta, setMeta] = useState({
+    inventory: [] as any[],
+    carModels: [] as any[],
+    currentUser: null as any,
+    notSeenReasons: [] as any[],
+    sellReasons: [] as any[],
+    buyReasons: [] as any[],
+    staffs: [] as any[],
   });
 
-  // --- FILTER STATES (Tách riêng 2 bộ lọc) ---
-  const [taskFilters, setTaskFilters] = useState({
-    searchText: "",
-    inspectStatus: "ALL",
-    dateRange: null,
-    subType: "ALL", // ALL, HOT, LATE
-    urgencyLevel: "ALL", // Dùng cho HOT / WARM / COOL
-  });
+  // Bộ lọc riêng cho từng tab
+  const [taskFilters, setTaskFilters] = useState<WorkFilters>(EMPTY_FILTERS);
+  const [urgency, setUrgency] = useState("ALL");
+  const [custFilters, setCustFilters] = useState<WorkFilters>(EMPTY_FILTERS);
+  const [page, setPage] = useState(1);
 
-  const [custFilters, setCustFilters] = useState({
-    searchText: "",
-    licensePlate: "",
-    inspectStatus: "",
-    dateRange: null,
-  });
+  const [modal, setModal] = useState<ModalKey>(null);
+  const [selectedLead, setSelectedLead] = useState<any>(null);
+  const close = () => setModal(null);
 
-  // --- MODAL VISIBILITY ---
-  const [modals, setModals] = useState({
-    detail: false,
-    contact: false,
-    approve: false,
-    lose: false,
-    add: false,
-  });
-
-  // --- LOAD DATA FUNCTIONS ---
-  const loadMetaData = async () => {
-    try {
-      const [cars, models, user, ns, s, staffs, buy, rea] = await Promise.all([
-        getAvailableCars(),
-        getCarModelsAction(),
-        getMeAction(),
-        getNotSeenReasonsAction(),
-        getSellReasonsAction(),
-        getAllStaffAPPRAISERAction(),
-        getBuyReasons(),
-        getActiveReasonsAction("LOSE"),
-      ]);
-      setMetaData((prev) => ({
-        ...prev,
-        inventory: cars,
-        carModels: models,
-        currentUser: user.data,
-        notSeenReasons: ns,
-        sellReasons: s,
-        staffs: staffs,
-        buyReasons: buy,
-      }));
-      setReasons(rea);
-    } catch (err) {
-      messageApi.error("Lỗi tải dữ liệu hệ thống");
-    }
-  };
+  // ---------- Tải dữ liệu ----------
+  useEffect(() => {
+    (async () => {
+      try {
+        const [cars, models, user, ns, s, staffs, buy] = await Promise.all([
+          getAvailableCars(),
+          getCarModelsAction(),
+          getMeAction(),
+          getNotSeenReasonsAction(),
+          getSellReasonsAction(),
+          getAllStaffAPPRAISERAction(),
+          getBuyReasons(),
+        ]);
+        setMeta({
+          inventory: cars as any[],
+          carModels: models as any[],
+          currentUser: (user as any)?.data,
+          notSeenReasons: ns as any[],
+          sellReasons: s as any[],
+          buyReasons: buy as any[],
+          staffs: staffs as any[],
+        });
+      } catch {
+        messageApi.error("Lỗi tải dữ liệu hệ thống");
+      }
+    })();
+  }, [messageApi]);
 
   const loadTasks = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await getMyTasksAction(taskFilters);
-      setTasks(data);
-    } catch (err) {
+      const data = await getMyTasksAction({ ...taskFilters, urgencyLevel: urgency });
+      setTasks(data || []);
+    } catch {
       messageApi.error("Không thể tải danh sách lịch hẹn");
     } finally {
       setLoading(false);
     }
-  }, [taskFilters, messageApi]);
+  }, [taskFilters, urgency, messageApi]);
 
   const loadCustomers = useCallback(async () => {
     setLoading(true);
     try {
       const data = await getMyCustomersAction(custFilters);
-      setCustomers(data);
-    } catch (err) {
+      setCustomers(data || []);
+    } catch {
       messageApi.error("Không thể tải danh sách khách hàng");
     } finally {
       setLoading(false);
     }
   }, [custFilters, messageApi]);
 
-  // Khởi tạo
-  useEffect(() => {
-    loadMetaData();
-  }, []);
-
-  // Tự động load khi đổi Tab hoặc bấm Lọc
   useEffect(() => {
     if (activeView === "TASKS") loadTasks();
-    else loadCustomers();
-  }, [activeView, loadTasks, loadCustomers]);
+  }, [activeView, loadTasks]);
+  useEffect(() => {
+    if (activeView === "CUSTOMERS") loadCustomers();
+  }, [activeView, loadCustomers]);
+  useEffect(() => setPage(1), [activeView, taskFilters, custFilters, urgency]);
 
-  // --- ACTIONS HANDLER ---
-  const handleAction = (
-    type: "DETAIL" | "CALL" | "APPROVE" | "LOSE",
-    record: any,
-  ) => {
+  const refreshData = () => (activeView === "TASKS" ? loadTasks() : loadCustomers());
+
+  // ---------- Thống kê ----------
+  const overdueCount = useMemo(
+    () =>
+      tasks.filter(
+        (t) =>
+          t.isOverdue &&
+          !t.customer?.isSelfCreated &&
+          t.customer?.referrerId !== meta.currentUser?.id,
+      ).length,
+    [tasks, meta.currentUser],
+  );
+
+  // ---------- Thao tác ----------
+  const handleAction = (type: TaskAction, record: any) => {
     setSelectedLead(record);
-    switch (type) {
-      case "DETAIL":
-        setModals((prev) => ({ ...prev, detail: true }));
-        break;
-      case "APPROVE":
-        setModals((prev) => ({ ...prev, approve: true }));
-        break;
-      case "LOSE":
-        getActiveReasonsAction("LOSE").then((reasons) => {
-          setMetaData((prev) => ({ ...prev, loseReasons: reasons }));
-          setModals((prev) => ({ ...prev, lose: true }));
-        });
-        break;
-      case "CALL":
-        const phone = record.customer?.phone || record.phone;
-        const ext = metaData.currentUser?.extension || "";
-        window.location.href = `tel:${ext}${phone}`;
-        setModals((prev) => ({ ...prev, contact: true }));
-        break;
+    if (type === "DETAIL") setModal("detail");
+    if (type === "APPROVE") setModal("approve");
+    if (type === "LOSE") {
+      getActiveReasonsAction("LOSE").then(setReasons);
+      setModal("lose");
+    }
+    if (type === "CALL") {
+      const phone = record.customer?.phone || record.phone;
+      const ext = meta.currentUser?.extension || "";
+      if (phone) window.location.href = `tel:${ext}${phone}`;
+      setModal("contact");
     }
   };
 
-  // --- FINISH LOGICS (Dành cho Modals) ---
-  const refreshData = () =>
-    activeView === "TASKS" ? loadTasks() : loadCustomers();
+  // Phân biệt bản ghi nhiệm vụ (có customer lồng bên trong) và bản ghi khách hàng
+  const customerIdOf = (lead: any) => lead?.customer?.id || lead?.customerId || lead?.id;
+  const taskIdOf = (lead: any) => (lead?.customer ? lead.id : undefined);
+
+  const submit = async (fn: () => Promise<any>, successText: string) => {
+    setSubmitting(true);
+    try {
+      const res = await fn();
+      if (res?.success) {
+        messageApi.success(successText);
+        close();
+        refreshData();
+      } else {
+        messageApi.error(errorText(res));
+      }
+    } catch (e: any) {
+      messageApi.error(e?.message || "Lỗi kết nối máy chủ");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // ---------- Danh sách ----------
+  const renderList = (items: any[], isTask: boolean, emptyText: string) => {
+    if (loading && items.length === 0)
+      return <Skeleton active paragraph={{ rows: 4 }} className="p-4" />;
+    if (items.length === 0)
+      return (
+        <div className="rounded-xl border border-dashed border-gray-200 bg-white py-14">
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyText} />
+        </div>
+      );
+    const pageItems = items.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+    return (
+      <div className={`space-y-2.5 ${loading ? "opacity-60" : ""}`}>
+        {pageItems.map((it) => (
+          <TaskCard
+            key={it.id}
+            item={it}
+            isTask={isTask}
+            now={now}
+            currentUserId={meta.currentUser?.id}
+            onAction={handleAction}
+          />
+        ))}
+        {items.length > PAGE_SIZE && (
+          <div className="flex justify-end pt-2">
+            <Pagination
+              current={page}
+              pageSize={PAGE_SIZE}
+              total={items.length}
+              onChange={setPage}
+              showSizeChanger={false}
+              showTotal={(t) => `${t} mục`}
+            />
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
-    <div className="min-h-screen bg-[#f4f7fe] p-4 md:p-8">
+    <div className="p-4 md:p-6 space-y-4">
       {contextHolder}
-      <div className="max-w-[1200px] mx-auto space-y-6">
-        {/* HEADER SECTION */}
-        <div className="bg-white p-6 md:p-8 rounded-[2.5rem] shadow-sm border border-slate-100 flex flex-col lg:flex-row justify-between items-center gap-4">
-          <div className="flex items-center gap-4">
-            <div className="bg-blue-600 p-3.5 rounded-2xl text-white shadow-lg shadow-blue-200">
-              <TeamOutlined className="text-2xl" />
-            </div>
-            <div>
-              <Title
-                level={3}
-                className="m-0! font-black uppercase tracking-tight text-slate-800"
-              >
-                Quản lý Nhiệm vụ
-              </Title>
-              <Text
-                type="secondary"
-                className="text-[11px] font-bold uppercase tracking-widest text-blue-500"
-              >
-                Toyota Binh Duong / Lead Management
-              </Text>
-            </div>
-          </div>
-          <Button
-            type="primary"
-            danger
-            icon={<UserAddOutlined />}
-            className="rounded-2xl h-12 font-black px-8 shadow-lg hover:scale-105 transition-transform"
-            onClick={() => setModals((p) => ({ ...p, add: true }))}
-          >
-            THÊM KHÁCH HÀNG
-          </Button>
-        </div>
 
-        {/* CONTENT TABS */}
-        <Card className="shadow-xl rounded-[2.5rem] border-none overflow-hidden bg-white/80 backdrop-blur-md min-h-[600px]">
-          <Tabs
-            activeKey={activeView}
-            onChange={setActiveView}
-            className="px-6 pt-2 custom-modern-tabs"
-            items={[
-              {
-                key: "TASKS",
-                label: (
-                  <Badge count={tasks.length} offset={[10, 0]} size="small">
-                    <span className="font-bold px-2 py-3 inline-block uppercase text-[12px]">
-                      Lịch hẹn
-                    </span>
-                  </Badge>
-                ),
-                children: (
-                  <div className="py-4">
-                    <FilterBar
-                      type="TASKS"
-                      filters={taskFilters}
-                      setFilters={setTaskFilters}
-                      onSearch={loadTasks}
-                      loading={loading}
-                    />
-                    <div className="mb-6 flex justify-between items-center bg-slate-100/50 p-2 rounded-2xl">
-                      <Text className="text-slate-400 italic text-xs ml-2">
-                        Đang hiển thị nhiệm vụ cần xử lý
-                      </Text>
+      <PageHeader
+        icon={<AuditOutlined />}
+        title="Định giá & Thu mua"
+        subtitle={
+          <>
+            <b className="text-gray-800">{tasks.length}</b> lịch hẹn cần xử lý
+            {overdueCount > 0 && <span className="text-red-600"> · {overdueCount} quá hạn</span>}
+          </>
+        }
+        actions={
+          <>
+            <Tooltip title="Làm mới">
+              <Button icon={<ReloadOutlined spin={loading} />} onClick={refreshData} />
+            </Tooltip>
+            <Button type="primary" icon={<UserAddOutlined />} onClick={() => setModal("add")}>
+              <span className="hidden sm:inline">Thêm khách</span>
+            </Button>
+          </>
+        }
+      />
 
-                      <Segmented
-                        options={[
-                          { label: "TẤT CẢ", value: "ALL" },
-                          { label: "🔥 HOT", value: "HOT" },
-                          { label: "☀️ WARM", value: "WARM" },
-                          { label: "❄️ COOL", value: "COOL" },
-                        ]}
-                        value={
-                          taskFilters.subType === "LATE"
-                            ? "LATE"
-                            : taskFilters.urgencyLevel
-                        }
-                        onChange={(v) => {
-                          if (v === "LATE") {
-                            setTaskFilters({
-                              ...taskFilters,
-                              subType: "LATE",
-                              urgencyLevel: "ALL",
-                            });
-                          } else {
-                            setTaskFilters({
-                              ...taskFilters,
-                              subType: "ALL",
-                              urgencyLevel: v as any,
-                            });
-                          }
-                        }}
-                      />
-                    </div>
-                    {loading ? (
-                      <Skeleton active avatar paragraph={{ rows: 3 }} />
-                    ) : tasks.length > 0 ? (
-                      tasks.map((t) => (
-                        <TaskCard
-                          key={t.id}
-                          item={t}
-                          isTask
-                          onAction={handleAction}
-                        />
-                      ))
-                    ) : (
-                      <Empty
-                        description="Hôm nay bạn không có lịch hẹn nào"
-                        className="py-20"
-                      />
-                    )}
-                  </div>
-                ),
-              },
-              {
-                key: "CUSTOMERS",
-                label: (
-                  <span className="font-bold px-2 py-3 inline-block uppercase text-[12px]">
-                    Khách hàng của tôi
-                  </span>
-                ),
-                children: (
-                  <div className="py-4">
-                    <FilterBar
-                      type="CUSTOMERS"
-                      filters={custFilters}
-                      setFilters={setCustFilters}
-                      onSearch={loadCustomers}
-                      loading={loading}
-                    />
-                    {loading ? (
-                      <Skeleton active avatar paragraph={{ rows: 3 }} />
-                    ) : customers.length > 0 ? (
-                      customers.map((c) => (
-                        <TaskCard key={c.id} item={c} onAction={handleAction} />
-                      ))
-                    ) : (
-                      <Empty
-                        description="Không tìm thấy khách hàng nào trong danh sách"
-                        className="py-20"
-                      />
-                    )}
-                  </div>
-                ),
-              },
-            ]}
-          />
-        </Card>
-      </div>
+      <Tabs
+        activeKey={activeView}
+        onChange={(k) => setActiveView(k as any)}
+        items={[
+          {
+            key: "TASKS",
+            label: (
+              <span>
+                <ScheduleOutlined /> Lịch hẹn
+                <span className="ml-1.5 rounded-full bg-gray-100 px-1.5 text-xs text-gray-600">
+                  {tasks.length}
+                </span>
+              </span>
+            ),
+            children: (
+              <div className="space-y-3">
+                <FilterBar filters={taskFilters} onApply={setTaskFilters} loading={loading} />
+                <FilterChips
+                  value={urgency}
+                  onChange={setUrgency}
+                  options={[
+                    { value: "ALL", label: "Tất cả mức độ" },
+                    { value: "HOT", label: "HOT", tone: "danger" },
+                    { value: "WARM", label: "WARM", tone: "warning" },
+                    { value: "COOL", label: "COOL", tone: "info" },
+                  ]}
+                />
+                {renderList(tasks, true, "Không có lịch hẹn nào cần xử lý")}
+              </div>
+            ),
+          },
+          {
+            key: "CUSTOMERS",
+            label: (
+              <span>
+                <TeamOutlined /> Khách hàng của tôi
+              </span>
+            ),
+            children: (
+              <div className="space-y-3">
+                <FilterBar filters={custFilters} onApply={setCustFilters} loading={loading} />
+                {renderList(customers, false, "Không tìm thấy khách hàng phù hợp")}
+              </div>
+            ),
+          },
+        ]}
+      />
 
-      {/* --- MODALS SECTION --- */}
-      {/* 1. Modal Chi tiết */}
+      {/* --- MODALS --- */}
       <ModalDetailCustomer
-        isOpen={modals.detail}
-        onClose={() => setModals((p) => ({ ...p, detail: false }))}
+        isOpen={modal === "detail"}
+        onClose={close}
         selectedLead={selectedLead}
-        carModels={metaData.carModels}
-        notSeenReasons={metaData.notSeenReasons}
-        sellReasons={metaData.sellReasons}
-        buyReasons={metaData.buyReasons}
-        users={metaData.staffs}
+        carModels={meta.carModels}
+        notSeenReasons={meta.notSeenReasons}
+        sellReasons={meta.sellReasons}
+        buyReasons={meta.buyReasons}
+        users={meta.staffs}
         onUpdateSuccess={refreshData}
-        onContactClick={() => {
-          setModals((p) => ({ ...p, detail: false, contact: true }));
-        }}
+        onContactClick={() => setModal("contact")}
       />
 
-      {/* 2. Modal Liên hệ (Gọi điện) */}
       <ModalContactAndLeadCar
-        isOpen={modals.contact}
-        onClose={() => setModals((p) => ({ ...p, contact: false }))}
+        isOpen={modal === "contact"}
+        onClose={close}
         selectedLead={selectedLead}
-        loading={loading} // Truyền loading vào đây
-        onFinish={async (values) => {
-          const res = await updateCustomerStatusAction(
-            selectedLead?.customerId ||
-              selectedLead?.id ||
-              selectedLead?.customer?.id,
-            "CONTACTED",
-            values.note,
-            selectedLead?.id || selectedLead?.customer?.id,
-            values.nextContactAt
-              ? dayjs(values.nextContactAt).toISOString()
-              : null,
-            { nextNote: values.nextContactNote },
-            values.urgencyLevel,
-          );
-          if (res.success) {
-            messageApi.success("Cập nhật thành công");
-            setModals((p) => ({ ...p, contact: false }));
-            refreshData();
-          }
-        }}
+        loading={submitting}
+        onFinish={(values) =>
+          submit(
+            () =>
+              updateCustomerStatusAction(
+                customerIdOf(selectedLead),
+                "CONTACTED",
+                values.note,
+                taskIdOf(selectedLead),
+                values.nextContactAt ? dayjs(values.nextContactAt).toISOString() : null,
+                { nextNote: values.nextContactNote },
+                values.urgencyLevel,
+              ),
+            "Đã ghi nhận tương tác",
+          )
+        }
       />
 
-      {/* 3. Modal Chốt Giao Dịch - Fix lỗi thiếu 'loading' */}
       <ModalApproveTransaction
-        isOpen={modals.approve}
-        onClose={() => setModals((p) => ({ ...p, approve: false }))}
-        inventory={metaData.inventory}
-        carModels={metaData.carModels}
+        isOpen={modal === "approve"}
+        onClose={close}
+        inventory={meta.inventory}
+        carModels={meta.carModels}
         selectedLead={selectedLead}
-        loading={loading} // Gán loading từ state của page vào
-        onFinish={async (v) => {
-          const res = await requestPurchaseApproval(
-            selectedLead.customer?.id || selectedLead.id,
-            v,
-          );
-          if (res.success) {
-            messageApi.success("Đã gửi yêu cầu phê duyệt");
-            setModals((p) => ({ ...p, approve: false }));
-            refreshData();
-          }
-        }}
+        loading={submitting}
+        onFinish={(v) =>
+          submit(
+            () => requestPurchaseApproval(customerIdOf(selectedLead), v),
+            "Đã gửi yêu cầu phê duyệt thu mua",
+          )
+        }
       />
 
-      {/* 4. Modal Báo Thất Bại - Fix lỗi thiếu 'loading' và 'onStatusChange' */}
       <ModalLoseLead
-        isOpen={modals.lose}
-        onClose={() => setModals((p) => ({ ...p, lose: false }))}
+        isOpen={modal === "lose"}
+        onClose={close}
         reasons={reasons}
         selectedLead={selectedLead}
-        loading={loading} // Truyền loading vào
+        loading={submitting}
         onStatusChange={(val) => getActiveReasonsAction(val).then(setReasons)}
-        onFinish={async (v) => {
-          const res = await requestLoseApproval(
-            selectedLead.customer?.id || selectedLead.id,
-            v.reasonId,
-            v.note,
-            v.status,
-          );
-          if (res.success) {
-            messageApi.success("Đã gửi yêu cầu thành công");
-            setModals((p) => ({ ...p, lose: false }));
-            refreshData();
-          }
-        }}
+        onFinish={(v) =>
+          submit(
+            () => requestLoseApproval(customerIdOf(selectedLead), v.reasonId, v.note, v.status),
+            "Đã gửi yêu cầu phê duyệt dừng hồ sơ",
+          )
+        }
       />
 
-      {/* 5. Modal Tự thêm khách */}
       <ModalSelfAddCustomer
-        isOpen={modals.add}
-        onClose={() => setModals((p) => ({ ...p, add: false }))}
-        carModels={metaData.carModels}
-        onSuccess={loadCustomers}
+        isOpen={modal === "add"}
+        onClose={close}
+        carModels={meta.carModels}
+        onSuccess={() => {
+          close();
+          loadCustomers();
+          loadTasks();
+        }}
       />
-      {/* CSS Custom */}
-      <style jsx global>{`
-        .custom-modern-tabs .ant-tabs-nav::before {
-          border-bottom: none !important;
-        }
-        .ant-tabs-ink-bar {
-          background: #2563eb !important;
-          height: 4px !important;
-          border-radius: 4px;
-        }
-        .ant-tabs-tab-active .ant-tabs-tab-btn {
-          color: #2563eb !important;
-        }
-        .custom-select .ant-select-selector {
-          border-radius: 0.75rem !important;
-          height: 44px !important;
-          display: flex;
-          align-items: center;
-          border: none !important;
-          background: white !important;
-          box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-        }
-      `}</style>
     </div>
   );
 }

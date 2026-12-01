@@ -12,9 +12,6 @@ import {
   Col,
   Typography,
   Divider,
-  Alert,
-  Tag,
-  Space,
 } from "antd";
 import {
   CheckCircleOutlined,
@@ -23,6 +20,7 @@ import {
   InfoCircleOutlined,
   SolutionOutlined,
 } from "@ant-design/icons";
+import { ModalTitle } from "@/components/workspace/ui";
 
 const { Text, Title } = Typography;
 
@@ -108,51 +106,46 @@ export default function ModalApproveSales({
   return (
     <Modal
       title={
-        <Space>
-          <CheckCircleOutlined className="text-emerald-600" />
-          <span className="uppercase font-black text-slate-700">
-            Yêu cầu phê duyệt bán xe
-          </span>
-        </Space>
+        <ModalTitle
+          tone="green"
+          icon={<CheckCircleOutlined />}
+          title="Gửi duyệt bán xe"
+          subtitle={
+            selectedLead?.customer?.fullName
+              ? `${selectedLead.customer.fullName}${selectedLead.customer.phone ? ` · ${selectedLead.customer.phone}` : ""}`
+              : undefined
+          }
+        />
       }
       open={isOpen}
       onCancel={onClose}
       onOk={handleSubmit}
       confirmLoading={loading}
       okText="Gửi yêu cầu duyệt"
-      cancelText="Đóng"
+      cancelText="Hủy"
       width={700}
       centered
-      okButtonProps={{
-        className: "bg-emerald-600 border-emerald-600 h-10 px-8",
-      }}
+
     >
-      {selectedLead?.customer?.leadCar?.id && (
-        <Alert
-          message="Khách hàng đã chọn sẵn xe này từ lúc đăng ký"
-          type="info"
-          showIcon
-          className="mb-4!"
-        />
-      )}
-      <Alert
-        message={
-          <Text strong>Khách hàng: {selectedLead?.customer?.fullName}</Text>
-        }
-        description={
-          <div className="text-xs">
-            Nhu cầu:{" "}
-            <Tag color="blue">{selectedLead?.customer?.carModel?.name}</Tag>|
-            Ngân sách:{" "}
-            <Text type="danger">
-              {Number(selectedLead?.customer?.budget || 0).toLocaleString()}đ
-            </Text>
-          </div>
-        }
-        type="success"
-        showIcon
-        className="mb-6! rounded-xl"
-      />
+      <div className="mb-4 mt-1 flex flex-wrap gap-x-6 gap-y-1 rounded-lg border border-gray-100 bg-gray-50 px-4 py-2.5 text-sm">
+        <span>
+          <span className="text-gray-500">Xe quan tâm: </span>
+          <b className="text-gray-800">
+            {selectedLead?.customer?.carModel?.name || "Chưa chọn"}
+          </b>
+        </span>
+        <span>
+          <span className="text-gray-500">Ngân sách: </span>
+          <b className="text-emerald-700">
+            {Number(String(selectedLead?.customer?.budget || "").replace(/[^\d]/g, "")) > 0
+              ? `${Number(String(selectedLead?.customer?.budget).replace(/[^\d]/g, "")).toLocaleString("vi-VN")} đ`
+              : "Chưa có"}
+          </b>
+        </span>
+        {selectedLead?.customer?.leadCar?.id && (
+          <span className="text-blue-700">Khách đã chọn sẵn xe khi đăng ký</span>
+        )}
+      </div>
 
       <Form form={form} layout="vertical" className="mt-4">
         <Row gutter={20}>
@@ -263,13 +256,14 @@ export default function ModalApproveSales({
                   <SolutionOutlined /> Hình thức thanh toán
                 </Text>
               }
-              initialValue="TIỀN MẶT"
+              initialValue="Tiền mặt / Chuyển khoản"
             >
               <Select
+                // Lưu luôn nhãn tiếng Việt để ghi chú gửi duyệt dễ đọc
                 options={[
-                  { label: "Tiền mặt / Chuyển khoản", value: "CASH" },
-                  { label: "Trả góp qua Ngân hàng", value: "BANK_LOAN" },
-                  { label: "Thu cũ đổi mới", value: "TRADE_IN" },
+                  { label: "Tiền mặt / Chuyển khoản", value: "Tiền mặt / Chuyển khoản" },
+                  { label: "Trả góp qua ngân hàng", value: "Trả góp qua ngân hàng" },
+                  { label: "Thu cũ đổi mới", value: "Thu cũ đổi mới" },
                 ]}
               />
             </Form.Item>

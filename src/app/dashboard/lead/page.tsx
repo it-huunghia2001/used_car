@@ -1,33 +1,24 @@
-/* eslint-disable @typescript-eslint/no-unused-vars */
-/* eslint-disable react-hooks/exhaustive-deps */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
 import React, { useEffect, useState, useCallback } from "react";
-import { getCurrentUserRoleAction } from "@/actions/customer-actions";
 import {
   Table,
   Tag,
-  Descriptions,
   Card,
-  Typography,
-  Space,
-  Badge,
-  Avatar,
   Input,
   Select,
   Button,
-  Modal,
-  Tabs,
-  Timeline,
   message,
   DatePicker,
   Spin,
   Empty,
   Popconfirm,
+  Tooltip,
+  Badge,
 } from "antd";
+import type { ColumnsType } from "antd/es/table";
 import {
-  UserOutlined,
   CarOutlined,
   SearchOutlined,
   ReloadOutlined,
@@ -35,12 +26,15 @@ import {
   AlertOutlined,
   FileExcelOutlined,
   EnvironmentOutlined,
-  PlusOutlined,
-  RightOutlined,
   DeleteOutlined,
+  ArrowRightOutlined,
+  UserOutlined,
+  DatabaseOutlined,
+  LockOutlined,
 } from "@ant-design/icons";
 import {
   deleteCustomerAction,
+  getLeadPageContextAction,
   getLeadsAction,
   getOverdueCustomersAction,
 } from "@/actions/customer-actions";
@@ -48,199 +42,337 @@ import { getBranchesAction } from "@/actions/branch-actions";
 import dayjs from "@/lib/dayjs";
 import { getLeadStatusHelper } from "@/lib/status-helper";
 import { getExportCustomerData } from "@/actions/export-actions";
-import {
-  handleExportFullCustomerExcel,
-  translateSource,
-} from "@/utils/excel-helper";
+import { handleExportFullCustomerExcel } from "@/utils/excel-helper";
 import LeadDetailModal from "@/components/LeadDetailCustomer";
 import { UrgencyBadge } from "@/lib/urgencyBadge";
 import LeadsOverdueModal from "@/components/lead/LeadsOverdueComponent";
 
-const { Text, Title } = Typography;
-const { Option, OptGroup } = Select;
+type PageContext = NonNullable<
+  Awaited<ReturnType<typeof getLeadPageContextAction>>
+>;
+
+const TYPE_CONFIG: Record<string, { label: string; color: string }> = {
+  SELL: { label: "Khách bán xe", color: "volcano" },
+  BUY: { label: "Khách mua xe", color: "green" },
+  VALUATION: { label: "Định giá", color: "gold" },
+  SELL_TRADE_NEW: { label: "Đổi cũ lấy mới", color: "blue" },
+  SELL_TRADE_USED: { label: "Đổi cũ lấy cũ", color: "purple" },
+};
+
+const TYPE_FILTERS = [
+  { value: "ALL", label: "Tất cả nhu cầu" },
+  { value: "SELL", label: "Khách bán xe (thu mua)" },
+  { value: "BUY", label: "Khách mua xe" },
+  { value: "TRADE", label: "Đổi xe" },
+  { value: "VALUATION", label: "Định giá" },
+];
+
+// Bộ lọc nhanh theo trạng thái (theo thứ tự quy trình)
+const STATUS_CHIPS = [
+  "ALL",
+  "NEW",
+  "ASSIGNED",
+  "PENDING_VIEW",
+  "FOLLOW_UP",
+  "CONTACTED",
+  "INSPECTING",
+  "PENDING_DEAL_APPROVAL",
+  "PENDING_LOSE_APPROVAL",
+  "REJECTED_APPROVAL",
+  "DEAL_DONE",
+  "LOSE",
+  "FROZEN",
+  "CANCELLED",
+];
+
+const typeTag = (type: string) => {
+  const c = TYPE_CONFIG[type] || { label: type, color: "default" };
+  return (
+    <Tag color={c.color} className="m-0! font-semibold">
+      {c.label}
+    </Tag>
+  );
+};
+
+const statusTag = (status: string) => {
+  const { label, color, icon } = getLeadStatusHelper(status);
+  return (
+    <Tag icon={icon} color={color} className="m-0! font-medium">
+      {label}
+    </Tag>
+  );
+};
 
 export default function LeadsPage() {
-  const [currentUserRole, setCurrentUserRole] = useState<string | undefined>(
-    undefined,
-  );
+  const [msg, msgCtx] = message.useMessage();
 
-  useEffect(() => {
-    getCurrentUserRoleAction().then((role) => {
-      if (role) setCurrentUserRole(role);
-    });
-  }, []);
-
+  const [ctx, setCtx] = useState<PageContext | null>(null);
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<any[]>([]);
-
   const [total, setTotal] = useState(0);
-  const [branches, setBranches] = useState<any[]>([]);
+  const [statusCounts, setStatusCounts] = useState<Record<string, number>>({});
+  const [branches, setBranches] = useState<{ id: string; name: string }[]>([]);
 
-  // States UI
   const [selectedLead, setSelectedLead] = useState<any>(null);
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [overdueData, setOverdueData] = useState<any[]>([]);
+  const [overdueCount, setOverdueCount] = useState(0);
   const [isOverdueModalOpen, setIsOverdueModalOpen] = useState(false);
   const [exportLoading, setExportLoading] = useState(false);
-  const [dateRange, setDateRange] = useState<any>(null);
-  const [tempSearch, setTempSearch] = useState(""); // Lưu giá trị đang gõ
-
-  const handleSearch = () => {
-    setFilters((prev) => ({
-      ...prev,
-      search: tempSearch,
-      page: 1, // Luôn reset về trang 1 khi tìm kiếm mới
-    }));
-  };
-
-  // Hàm xử lý khi nhấn phím Enter
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter") {
-      handleSearch();
-    }
-  };
+  const [tempSearch, setTempSearch] = useState("");
 
   const [filters, setFilters] = useState({
     page: 1,
-    limit: 10,
+    limit: 20,
     search: "",
     status: "ALL",
-    type: "", // <--- Thêm mới field này
-    branch: "ALL", // Gửi lên Server Action là 'branch' hoặc 'branchId' tùy bạn đặt ở Action
+    type: "ALL",
+    branch: "ALL",
     startDate: undefined as string | undefined,
     endDate: undefined as string | undefined,
   });
 
-  const handleDateChange = (dates: any) => {
-    setDateRange(dates);
-    if (dates) {
-      setFilters({
-        ...filters,
-        page: 1,
-        // Dùng format để giữ đúng ngày bạn nhìn thấy trên màn hình
-        startDate: dates[0].format("YYYY-MM-DD"),
-        endDate: dates[1].format("YYYY-MM-DD"),
-      });
-    } else {
-      setFilters({
-        ...filters,
-        page: 1,
-        startDate: undefined,
-        endDate: undefined,
-      });
-    }
-  };
+  const isGlobal = !!ctx?.isGlobal;
 
-  // 1. Fetch Danh sách chi nhánh
-  const fetchBranches = async () => {
-    try {
-      const res = await getBranchesAction();
-      // Kiểm tra res có phải mảng trực tiếp không, hoặc res.data
-      const branchData = Array.isArray(res) ? res : (res as any)?.data || [];
-      setBranches([{ id: "ALL", name: "Tất cả chi nhánh" }, ...branchData]);
-    } catch (error) {
-      console.error("Lỗi lấy chi nhánh:", error);
-    }
-  };
+  // Có được xóa khách này không (server vẫn kiểm tra lại)
+  const canDelete = (lead: any) =>
+    !!ctx &&
+    (ctx.canDeleteAny ||
+      (ctx.canDeleteOwnBranch && !!ctx.branchId && lead.branchId === ctx.branchId));
 
-  // 2. Fetch Dữ liệu chính
+  // ---- Tải dữ liệu ----
+  useEffect(() => {
+    getLeadPageContextAction().then((c) => c && setCtx(c));
+    getBranchesAction()
+      .then((res) => {
+        const list = Array.isArray(res) ? res : (res as any)?.data || [];
+        setBranches(list);
+      })
+      .catch(() => {});
+  }, []);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      // Lưu ý: Key truyền vào đây phải khớp với key bạn bóc tách ở getLeadsAction (search, status, branch)
-      const [res, overdueRes] = await Promise.all([
+      const [res, overdue] = await Promise.all([
         getLeadsAction(filters),
-        getOverdueCustomersAction(filters),
+        getOverdueCustomersAction({}),
       ]);
       setData(res.data || []);
       setTotal(res.total || 0);
-      setOverdueData(overdueRes || []);
-    } catch (error) {
-      message.error("Lỗi tải dữ liệu");
+      setStatusCounts((res as any).statusCounts || {});
+      setOverdueCount(overdue?.length || 0);
+    } catch {
+      msg.error("Lỗi tải dữ liệu");
     } finally {
       setLoading(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filters]);
-
-  useEffect(() => {
-    fetchBranches();
-  }, []);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
-  // Xuất Excel: server sẽ tự lọc theo phòng ban nếu người dùng là MANAGER
-  // (giống hệt logic của getLeadsAction), và ẩn SĐT/biển số nếu là MANAGER
+  const setFilter = (patch: Partial<typeof filters>) =>
+    setFilters((prev) => ({ ...prev, page: 1, ...patch }));
+
+  // ---- Thao tác ----
   const onExportExcel = async () => {
     setExportLoading(true);
     try {
-      // Chuyển đổi string từ filters sang đối tượng Date hoặc undefined
       const sDate = filters.startDate
         ? dayjs(filters.startDate).startOf("day").toDate()
         : undefined;
       const eDate = filters.endDate
         ? dayjs(filters.endDate).endOf("day").toDate()
         : undefined;
-
-      // Truyền sDate, eDate (kiểu Date) vào hàm
-      // LƯU Ý: getExportCustomerData cần tự áp dụng phân quyền theo phòng ban
-      // giống getLeadsAction (server tự biết role qua getCurrentUser(), không
-      // cần FE truyền role lên vì FE không đáng tin để quyết định bảo mật)
-      const exportData = await getExportCustomerData(
-        sDate,
-        eDate,
-        filters.branch,
-      );
-
+      // Server tự giới hạn theo chi nhánh của người dùng
+      const exportData = await getExportCustomerData(sDate, eDate, filters.branch);
       if (!exportData || exportData.length === 0) {
-        return message.info("Không có dữ liệu");
+        msg.info("Không có dữ liệu để xuất");
+        return;
       }
-
-      // Truyền role hiện tại chỉ để quyết định ẨN CỘT hiển thị (UI),
-      // dữ liệu thực tế đã được lọc đúng phạm vi từ phía server rồi
-      await handleExportFullCustomerExcel(exportData, currentUserRole);
-      message.success(`Xuất thành công!`);
-    } catch (error: any) {
-      console.error("Lỗi chi tiết:", error);
-      message.error("Lỗi xuất file");
+      await handleExportFullCustomerExcel(exportData, ctx?.role);
+      msg.success(`Đã xuất ${exportData.length} khách hàng`);
+    } catch (error) {
+      console.error(error);
+      msg.error("Lỗi xuất file");
     } finally {
       setExportLoading(false);
     }
   };
 
   const handleDelete = async (id: string) => {
-    try {
-      const res = await deleteCustomerAction(id);
-      if (res.success) {
-        message.success("Xóa khách hàng thành công");
-        loadData(); // Tải lại danh sách
-        setIsModalOpen(false); // Đóng modal nếu đang mở
-      } else {
-        message.error(res.error);
-      }
-    } catch (error) {
-      message.error("Có lỗi xảy ra khi xóa");
+    const res = await deleteCustomerAction(id);
+    if (res.success) {
+      msg.success("Đã xóa khách hàng");
+      setSelectedLead(null);
+      loadData();
+    } else {
+      msg.error(res.error || "Không thể xóa");
     }
   };
 
-  const getReferralTypeTag = (type: string) => {
-    const config: any = {
-      SELL: { color: "volcano", label: "THU MUA" },
-      BUY: { color: "green", label: "BÁN XE" },
-      VALUATION: { color: "gold", label: "ĐỊNH GIÁ" },
-      SELL_TRADE_NEW: { color: "blue", label: "ĐỔI XE MỚI" },
-      SELL_TRADE_USED: { color: "purple", label: "ĐỔI XE CŨ" },
-    };
-    const item = config[type] || { color: "default", label: type };
-    return (
-      <Tag color={item.color} className="rounded-md font-bold text-[10px] m-0">
-        {item.label}
-      </Tag>
-    );
+  const resetFilters = () => {
+    setTempSearch("");
+    setFilters((p) => ({
+      ...p,
+      page: 1,
+      search: "",
+      status: "ALL",
+      type: "ALL",
+      branch: "ALL",
+      startDate: undefined,
+      endDate: undefined,
+    }));
   };
 
-  // --- RENDERING MOBILE ---
+  const hasFilter =
+    !!filters.search ||
+    filters.status !== "ALL" ||
+    filters.type !== "ALL" ||
+    filters.branch !== "ALL" ||
+    !!filters.startDate;
+
+  // ---- Bảng ----
+  const columns: ColumnsType<any> = [
+    {
+      title: "Khách hàng",
+      key: "customer",
+      width: 230,
+      fixed: "left",
+      render: (_, r) => (
+        <div className="flex flex-col gap-0.5">
+          <div className="flex items-center gap-2">
+            <span className="font-semibold text-gray-900">{r.fullName}</span>
+            <UrgencyBadge type={r.urgencyLevel} />
+          </div>
+          <a
+            href={`tel:${r.phone}`}
+            onClick={(e) => e.stopPropagation()}
+            className="text-xs text-blue-700! hover:underline w-fit"
+          >
+            <PhoneOutlined className="mr-1" />
+            {r.phone}
+          </a>
+        </div>
+      ),
+    },
+    {
+      title: "Nhu cầu & xe",
+      key: "demand",
+      width: 280,
+      render: (_, r) => (
+        <div className="flex flex-col gap-1">
+          {typeTag(r.type)}
+          <div className="text-[13px] text-gray-800">
+            <CarOutlined className="text-gray-400 mr-1" />
+            {r.carModel?.name || (
+              <span className="text-gray-400 italic">Chưa chọn mẫu xe</span>
+            )}
+            {r.carYear && <span className="text-gray-500"> · {r.carYear}</span>}
+            {r.licensePlate && (
+              <span className="ml-1.5 inline-block rounded border border-gray-300 bg-gray-50 px-1.5 text-[11px] font-mono font-semibold text-gray-700">
+                {r.licensePlate}
+              </span>
+            )}
+          </div>
+          {r.tradeInModel?.name && (
+            <div className="text-xs text-gray-600">
+              <ArrowRightOutlined className="text-red-400 mr-1" />
+              Đổi sang <b className="font-medium">{r.tradeInModel.name}</b>
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      title: "Trạng thái",
+      dataIndex: "status",
+      width: 160,
+      render: (s: string) => statusTag(s),
+    },
+    {
+      title: "Phụ trách",
+      key: "assignee",
+      width: 180,
+      render: (_, r) =>
+        r.assignedTo ? (
+          <div className="text-[13px]">
+            <UserOutlined className="text-gray-400 mr-1" />
+            <span className="font-medium text-gray-700">
+              {r.assignedTo.fullName}
+            </span>
+          </div>
+        ) : (
+          <span className="text-xs italic text-amber-600">Chưa phân bổ</span>
+        ),
+    },
+    ...(isGlobal
+      ? [
+          {
+            title: "Chi nhánh",
+            key: "branch",
+            width: 170,
+            render: (_: any, r: any) => (
+              <span className="text-xs text-gray-600">
+                <EnvironmentOutlined className="text-red-400 mr-1" />
+                {r.branch?.name || "Chưa gán"}
+              </span>
+            ),
+          },
+        ]
+      : []),
+    {
+      title: "Ngày tạo",
+      dataIndex: "createdAt",
+      width: 110,
+      render: (d: any) => (
+        <Tooltip title={dayjs(d).format("HH:mm - DD/MM/YYYY")}>
+          <div className="text-xs leading-5">
+            <div className="text-gray-700">{dayjs(d).format("DD/MM/YYYY")}</div>
+            <div className="text-gray-400">{dayjs(d).fromNow()}</div>
+          </div>
+        </Tooltip>
+      ),
+    },
+    {
+      title: "",
+      key: "action",
+      width: 56,
+      fixed: "right",
+      render: (_, r) =>
+        canDelete(r) ? (
+          <Popconfirm
+            title="Xóa khách hàng này?"
+            description={
+              <div className="max-w-60">
+                <b>{r.fullName}</b> cùng công việc và lịch sử chăm sóc sẽ bị xóa
+                vĩnh viễn.
+              </div>
+            }
+            onConfirm={(e) => {
+              e?.stopPropagation();
+              return handleDelete(r.id);
+            }}
+            onPopupClick={(e) => e.stopPropagation()}
+            okText="Xóa"
+            cancelText="Hủy"
+            okButtonProps={{ danger: true }}
+          >
+            <Tooltip title="Xóa">
+              <Button
+                type="text"
+                danger
+                icon={<DeleteOutlined />}
+                onClick={(e) => e.stopPropagation()}
+              />
+            </Tooltip>
+          </Popconfirm>
+        ) : null,
+    },
+  ];
+
+  // ---- Danh sách mobile ----
   const renderMobileList = () => {
     if (loading && data.length === 0)
       return (
@@ -249,423 +381,257 @@ export default function LeadsPage() {
         </div>
       );
     if (data.length === 0)
-      return <Empty description="Không tìm thấy khách hàng" />;
+      return (
+        <Card className="rounded-xl">
+          <Empty description="Không tìm thấy khách hàng" />
+        </Card>
+      );
 
     return (
-      <div className="space-y-3 pb-20">
-        {data.map((r) => {
-          const { label, color, icon } = getLeadStatusHelper(r.status);
-          return (
-            <div
-              key={r.id}
-              onClick={() => {
-                setSelectedLead(r);
-                setIsModalOpen(true);
-              }}
-              className="bg-white p-4 rounded-3xl shadow-sm border border-slate-100 active:bg-slate-50 transition-all"
-            >
-              <div className="flex justify-between items-start mb-3">
-                <Space size={12}>
-                  <Avatar
-                    size={44}
-                    className="bg-indigo-600 shadow-lg"
-                    icon={<UserOutlined />}
-                  />
-                  <div>
-                    <div className="font-bold text-slate-800 text-base">
-                      {r.fullName}
-                    </div>
-                    <div className="text-blue-600 font-bold text-sm font-mono">
-                      {r.phone}
-                    </div>
-                  </div>
-                </Space>
-                <Tag
-                  color={color}
-                  icon={icon}
-                  className="m-0 rounded-full border-none font-bold text-[10px] px-2 uppercase"
-                >
-                  {label}
-                </Tag>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 bg-slate-50 p-3 rounded-2xl">
-                <div>
-                  <div className="text-[10px] text-slate-400 uppercase font-bold">
-                    Dòng xe
-                  </div>
-                  <div className="text-xs font-medium truncate italic">
-                    <CarOutlined /> {r.carModel?.name || "N/A"}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] text-slate-400 uppercase font-bold">
-                    Nhu cầu
-                  </div>
-                  <div>{getReferralTypeTag(r.type)}</div>
-                </div>
-              </div>
-
-              <div className="flex justify-between items-center mt-3 pt-3 border-t border-dashed border-slate-200">
-                <div className="flex items-center gap-1 text-slate-400 text-[11px]">
-                  <EnvironmentOutlined /> {r.branch?.name || "Hệ thống"}
-                </div>
-                <div className="text-[11px] text-slate-400">
-                  {dayjs(r.createdAt).format("DD/MM/YYYY")}{" "}
-                  <RightOutlined className="ml-1 text-[8px]" />
-                </div>
-              </div>
-            </div>
-          );
-        })}
-        {total > data.length && (
-          <Button
-            block
-            className="h-12 rounded-2xl border-dashed border-indigo-200 text-indigo-500 font-bold"
-            onClick={() => setFilters({ ...filters, page: filters.page + 1 })}
+      <div className="space-y-2.5">
+        {data.map((r) => (
+          <div
+            key={r.id}
+            onClick={() => setSelectedLead(r)}
+            className="bg-white p-4 rounded-xl border border-gray-100 shadow-sm active:bg-gray-50"
           >
-            Xem thêm khách hàng ({total - data.length})
-          </Button>
+            <div className="flex justify-between items-start gap-2">
+              <div className="min-w-0">
+                <div className="font-semibold text-gray-900 truncate">
+                  {r.fullName}
+                </div>
+                <div className="text-sm text-blue-700 font-medium">{r.phone}</div>
+              </div>
+              {statusTag(r.status)}
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-gray-600">
+              {typeTag(r.type)}
+              <span>
+                <CarOutlined className="mr-1" />
+                {r.carModel?.name || "Chưa chọn mẫu"}
+              </span>
+            </div>
+            <div className="flex justify-between mt-3 pt-3 border-t border-dashed border-gray-200 text-[11px] text-gray-400">
+              <span>
+                {r.assignedTo?.fullName ? (
+                  <>
+                    <UserOutlined className="mr-1" />
+                    {r.assignedTo.fullName}
+                  </>
+                ) : (
+                  <span className="text-amber-600">Chưa phân bổ</span>
+                )}
+              </span>
+              <span>{dayjs(r.createdAt).format("DD/MM/YYYY")}</span>
+            </div>
+          </div>
+        ))}
+        {total > filters.page * filters.limit && (
+          <div className="flex justify-center gap-2 pt-2">
+            <Button
+              disabled={filters.page === 1}
+              onClick={() => setFilters({ ...filters, page: filters.page - 1 })}
+            >
+              Trang trước
+            </Button>
+            <Button
+              onClick={() => setFilters({ ...filters, page: filters.page + 1 })}
+            >
+              Trang sau
+            </Button>
+          </div>
         )}
       </div>
     );
   };
 
-  const columns = [
-    {
-      title: "KHÁCH HÀNG",
-      width: 250,
-      fixed: "left" as any,
-      render: (r: any) => (
-        <Space size={12}>
-          <Avatar
-            size={40}
-            className="bg-indigo-600 shadow-sm"
-            icon={<UserOutlined />}
-          />
-          <div className="flex flex-col">
-            <div className="flex gap-2 items-center">
-              <Text strong className="text-slate-800 text-[14px] leading-tight">
-                {r.fullName}
-              </Text>
-              <UrgencyBadge type={r.urgencyLevel} />
-            </div>
-            <Text className="text-[13px] text-blue-600 font-bold font-mono">
-              <PhoneOutlined className="mr-1" /> {r.phone}
-            </Text>
-          </div>
-        </Space>
-      ),
-    },
-    {
-      title: "CHI NHÁNH",
-      width: 180,
-      render: (r: any) => (
-        <Space className="text-slate-600">
-          <EnvironmentOutlined className="text-red-400" />
-          <Text className="text-[12px] font-medium">
-            {r.branch?.name || "Hệ thống"}
-          </Text>
-        </Space>
-      ),
-    },
-    {
-      title: "MODEL & BIỂN SỐ",
-      width: 200,
-      render: (r: any) => (
-        <div className="flex flex-col">
-          <Text className="text-[13px] font-bold text-slate-700">
-            <CarOutlined className="mr-1 text-slate-400" />{" "}
-            {r.carModel?.name || "N/A"}
-          </Text>
-          {r.licensePlate && (
-            <Tag
-              color="blue"
-              className="w-fit text-[11px] font-mono mt-1 font-bold"
+  return (
+    <div className="p-4 md:p-6 space-y-4">
+      {msgCtx}
+
+      {/* Tiêu đề */}
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-xl md:text-2xl font-bold text-gray-900 m-0 flex items-center gap-2">
+            <DatabaseOutlined className="text-blue-700" /> Danh sách khách hàng
+          </h1>
+          <p className="text-sm text-gray-500 mt-1 mb-0 flex items-center gap-1.5">
+            {ctx ? (
+              isGlobal ? (
+                <>Toàn hệ thống · {total.toLocaleString("vi-VN")} khách hàng</>
+              ) : (
+                <>
+                  <LockOutlined className="text-gray-400" />
+                  Chi nhánh <b className="text-gray-700">{ctx.branchName || "của bạn"}</b>
+                  · {total.toLocaleString("vi-VN")} khách hàng
+                </>
+              )
+            ) : (
+              "Đang tải..."
+            )}
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <Badge count={overdueCount} overflowCount={999}>
+            <Button
+              danger
+              icon={<AlertOutlined />}
+              onClick={() => setIsOverdueModalOpen(true)}
             >
-              {r.licensePlate}
-            </Tag>
+              Quá hạn
+            </Button>
+          </Badge>
+          <Button
+            icon={<FileExcelOutlined />}
+            loading={exportLoading}
+            onClick={onExportExcel}
+            className="text-emerald-700! border-emerald-300!"
+          >
+            Xuất Excel
+          </Button>
+          <Tooltip title="Làm mới">
+            <Button icon={<ReloadOutlined spin={loading} />} onClick={loadData} />
+          </Tooltip>
+        </div>
+      </div>
+
+      {/* Lọc nhanh theo trạng thái */}
+      <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
+        {STATUS_CHIPS.filter(
+          (k) => k === "ALL" || (statusCounts[k] ?? 0) > 0 || filters.status === k,
+        ).map((k) => {
+          const active = filters.status === k;
+          return (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setFilter({ status: k })}
+              className={`shrink-0 inline-flex items-center gap-2 rounded-full border px-3.5 h-9 text-sm font-medium transition-colors ${
+                active
+                  ? "bg-blue-700 border-blue-700 text-white"
+                  : "bg-white border-gray-200 text-gray-700 hover:border-blue-300"
+              }`}
+            >
+              {k === "ALL" ? "Tất cả" : getLeadStatusHelper(k).label}
+              <span
+                className={`min-w-6 rounded-full px-1.5 text-xs leading-5 ${
+                  active ? "bg-white/20 text-white" : "bg-gray-100 text-gray-600"
+                }`}
+              >
+                {(statusCounts[k] ?? 0).toLocaleString("vi-VN")}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      <Card className="shadow-sm rounded-xl" styles={{ body: { padding: 0 } }}>
+        {/* Bộ lọc */}
+        <div className="flex flex-wrap items-center gap-2 p-4 border-b border-gray-100">
+          <Input.Search
+            placeholder="Tên, SĐT, biển số, dòng xe..."
+            allowClear
+            value={tempSearch}
+            onChange={(e) => {
+              setTempSearch(e.target.value);
+              if (!e.target.value && filters.search) setFilter({ search: "" });
+            }}
+            onSearch={(v) => setFilter({ search: v.trim() })}
+            enterButton={<SearchOutlined />}
+            className="w-full! md:w-72!"
+          />
+          {isGlobal ? (
+            <Select
+              value={filters.branch}
+              onChange={(v) => setFilter({ branch: v })}
+              options={[
+                { value: "ALL", label: "Tất cả chi nhánh" },
+                ...branches.map((b) => ({ value: b.id, label: b.name })),
+              ]}
+              className="w-full! sm:w-56!"
+              showSearch
+              optionFilterProp="label"
+            />
+          ) : null}
+          <Select
+            value={filters.type}
+            onChange={(v) => setFilter({ type: v })}
+            options={TYPE_FILTERS}
+            className="w-full! sm:w-52!"
+          />
+          <DatePicker.RangePicker
+            format="DD/MM/YYYY"
+            placeholder={["Từ ngày", "Đến ngày"]}
+            value={
+              filters.startDate && filters.endDate
+                ? [dayjs(filters.startDate), dayjs(filters.endDate)]
+                : null
+            }
+            onChange={(dates) =>
+              setFilter({
+                startDate: dates?.[0]?.format("YYYY-MM-DD"),
+                endDate: dates?.[1]?.format("YYYY-MM-DD"),
+              })
+            }
+            className="w-full! sm:w-64!"
+          />
+          {hasFilter && (
+            <Button type="link" onClick={resetFilters} className="px-1!">
+              Xóa bộ lọc
+            </Button>
           )}
         </div>
-      ),
-    },
-    {
-      title: "NHU CẦU",
-      width: 120,
-      render: (r: any) => getReferralTypeTag(r.type),
-    },
-    {
-      title: "TRẠNG THÁI",
-      dataIndex: "status",
-      width: 150,
-      render: (status: string) => {
-        const { label, color, icon } = getLeadStatusHelper(status);
-        return (
-          <Tag
-            icon={icon}
-            color={color}
-            className="font-bold uppercase text-[10px] px-3 rounded-full border-none"
-          >
-            {label}
-          </Tag>
-        );
-      },
-    },
-    {
-      title: "NGÀY TẠO",
-      dataIndex: "createdAt",
-      width: 110,
-      align: "right" as any,
-      render: (date: any) => (
-        <Text className="text-[12px] text-slate-500 font-mono">
-          {dayjs(date).format("DD/MM/YYYY")}
-        </Text>
-      ),
-    },
-    {
-      title: "THAO TÁC",
-      key: "action",
-      width: 80,
-      fixed: "right" as any,
-      render: (r: any) => (
-        <Popconfirm
-          title="Xóa khách hàng?"
-          description="Dữ liệu task và lịch sử sẽ bị xóa vĩnh viễn."
-          onConfirm={(e) => {
-            e?.stopPropagation(); // Ngăn sự kiện onClick của dòng
-            handleDelete(r.id);
-          }}
-          onCancel={(e) => e?.stopPropagation()}
-          okText="Xóa"
-          cancelText="Hủy"
-          okButtonProps={{ danger: true }}
-        >
-          <Button
-            type="text"
-            danger
-            icon={<DeleteOutlined />}
-            onClick={(e) => e.stopPropagation()} // Ngăn mở Modal khi bấm nút xóa
-          />
-        </Popconfirm>
-      ),
-    },
-  ];
 
-  return (
-    <div className="p-3 md:p-6 lg:p-10 bg-[#f8fafc] min-h-screen">
-      <div className="max-w-400 mx-auto space-y-4">
-        {/* HEADER */}
-        <div className="bg-white p-5 rounded-4xl shadow-sm border border-slate-100">
-          <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
-            <div>
-              <Title
-                level={3}
-                className="m-0! font-black text-slate-800 tracking-tight"
-              >
-                QUẢN LÝ LEADS
-                <Badge
-                  count={total}
-                  className="ml-3"
-                  style={{ backgroundColor: "#4f46e5" }}
-                />
-              </Title>
-              <Text className="text-slate-400 text-xs font-bold uppercase tracking-widest">
-                Dữ liệu tập trung
-              </Text>
-            </div>
-
-            <div className="flex flex-wrap gap-2 w-full lg:w-auto">
-              <Button
-                icon={<FileExcelOutlined />}
-                loading={exportLoading}
-                className="flex-1 lg:flex-none h-10 rounded-xl font-bold bg-emerald-600 text-white border-none"
-                onClick={onExportExcel}
-              >
-                XUẤT EXCEL
-              </Button>
-              <Badge count={overdueData.length}>
-                <Button
-                  danger
-                  type="primary"
-                  icon={<AlertOutlined />}
-                  className="w-full lg:w-auto h-10 rounded-xl font-bold"
-                  onClick={() => {
-                    setIsOverdueModalOpen(true);
-                  }}
-                >
-                  QUÁ HẠN
-                </Button>
-              </Badge>
-              <Button
-                icon={<ReloadOutlined />}
-                className="h-10 w-10 rounded-xl border-slate-200"
-                onClick={loadData}
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3 mt-6">
-            <Input
-              placeholder="Tìm tên, SĐT, biển số..."
-              prefix={<SearchOutlined className="text-slate-400" />}
-              className="h-11 rounded-2xl bg-white border border-slate-200 shadow-sm"
-              allowClear
-              value={tempSearch}
-              onChange={(e) => setTempSearch(e.target.value)} // Chỉ cập nhật state tạm
-              onKeyDown={handleKeyDown} // Bấm Enter để tìm
-              suffix={
-                <Button
-                  type="primary"
-                  size="small"
-                  icon={<SearchOutlined />}
-                  onClick={handleSearch} // Click nút để tìm
-                  className="rounded-lg bg-indigo-600 hover:bg-indigo-700 flex items-center"
-                >
-                  Tìm
-                </Button>
-              }
-            />
-            <Select
-              className="w-full h-11 custom-select"
-              placeholder="Chọn chi nhánh"
-              value={filters.branch}
-              onChange={(val) =>
-                setFilters({ ...filters, branch: val, page: 1 })
-              }
-            >
-              {branches.map((b) => (
-                <Option key={b.id} value={b.id}>
-                  {b.name}
-                </Option>
-              ))}
-            </Select>
-
-            <Select
-              className="w-full h-11 custom-select"
-              placeholder="Nhu cầu khách"
-              value={filters.type}
-              onChange={(val) => setFilters({ ...filters, type: val, page: 1 })}
-            >
-              <Option value="ALL">Tất cả nhu cầu</Option>
-              <Option value="SELL">Thu mua (Khách bán)</Option>
-              <Option value="BUY">Bán xe (Khách mua)</Option>
-              <Option value="TRADE">Trao đổi xe</Option>
-            </Select>
-            <Select
-              className="w-full h-11 custom-select"
-              value={filters.status}
-              onChange={(val) =>
-                setFilters({ ...filters, status: val, page: 1 })
-              }
-            >
-              <Option value="ALL">Tất cả trạng thái</Option>
-
-              {/* Nhóm Đang xử lý */}
-              <OptGroup label="Tiến độ xử lý">
-                <Option value="NEW">Mới (Chưa nhận)</Option>
-                <Option value="PENDING_VIEW">Chờ xem/Tiếp nhận</Option>
-                <Option value="FOLLOW_UP">Đang chăm sóc</Option>
-                <Option value="CONTACTED">Đã liên hệ</Option>
-                <Option value="INSPECTING">Đang xem xe/Lái thử</Option>
-              </OptGroup>
-
-              {/* Nhóm Phê duyệt */}
-              <OptGroup label="Đang phê duyệt">
-                <Option value="PENDING_DEAL_APPROVAL">Chờ duyệt chốt</Option>
-                <Option value="PENDING_LOSE_APPROVAL">
-                  Chờ duyệt đóng hồ sơ
-                </Option>
-                <Option value="REJECTED_APPROVAL">Bị từ chối phê duyệt</Option>
-              </OptGroup>
-
-              {/* Nhóm Kết quả */}
-              <OptGroup label="Kết thúc">
-                <Option value="DEAL_DONE">Thành công (Đã chốt)</Option>
-                <Option value="LOSE">Thất bại (Lose)</Option>
-                <Option value="CANCELLED">Đã hủy</Option>
-                <Option value="FROZEN">Tạm dừng (Đóng băng)</Option>
-              </OptGroup>
-            </Select>
-            <DatePicker.RangePicker
-              format="DD/MM/YYYY"
-              className="h-11 rounded-2xl bg-slate-50 border-none w-full"
-              onChange={handleDateChange} // Sử dụng hàm handle mới
-            />
-          </div>
-        </div>
-
-        {/* TABLE (DESKTOP) */}
+        {/* Bảng (desktop) */}
         <div className="hidden md:block">
-          <Card className="rounded-[2.5rem] border-none shadow-xl overflow-hidden">
-            <Table
-              columns={columns}
-              dataSource={data}
-              rowKey="id"
-              loading={loading}
-              onRow={(record) => ({
-                onClick: () => {
-                  setSelectedLead(record);
-                  setIsModalOpen(true);
-                },
-              })}
-              pagination={{
-                total,
-                current: filters.page,
-                pageSize: filters.limit,
-                onChange: (page, limit) =>
-                  setFilters({ ...filters, page, limit }),
-                className: "px-6",
-              }}
-              scroll={{ x: 1200 }}
-              className="premium-table"
-            />
-          </Card>
+          <Table
+            columns={columns}
+            dataSource={data}
+            rowKey="id"
+            loading={loading}
+            size="middle"
+            scroll={{ x: isGlobal ? 1190 : 1020 }}
+            rowClassName="cursor-pointer"
+            onRow={(record) => ({ onClick: () => setSelectedLead(record) })}
+            locale={{
+              emptyText: (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description="Không có khách hàng phù hợp"
+                />
+              ),
+            }}
+            pagination={{
+              total,
+              current: filters.page,
+              pageSize: filters.limit,
+              showSizeChanger: true,
+              pageSizeOptions: [10, 20, 50, 100],
+              showTotal: (t, range) => `${range[0]}–${range[1]} / ${t}`,
+              onChange: (page, limit) => setFilters({ ...filters, page, limit }),
+              className: "px-4!",
+            }}
+          />
         </div>
 
-        {/* LIST (MOBILE) */}
-        <div className="md:hidden">{renderMobileList()}</div>
-      </div>
-      {/* MODAL DETAIL */}
+        {/* Danh sách (mobile) */}
+        <div className="md:hidden p-3 bg-[#F5F7FA]">{renderMobileList()}</div>
+      </Card>
+
       <LeadDetailModal
-        open={isModalOpen}
+        open={!!selectedLead}
         lead={selectedLead}
-        onCancel={() => {
-          setIsModalOpen(false);
-          setSelectedLead(null);
-        }}
+        onCancel={() => setSelectedLead(null)}
+        onDelete={
+          selectedLead && canDelete(selectedLead) ? handleDelete : undefined
+        }
       />
 
-      {/* MODAL DANH SÁCH QUÁ HẠN */}
       <LeadsOverdueModal
         open={isOverdueModalOpen}
         onClose={() => setIsOverdueModalOpen(false)}
-        onViewDetail={(lead: any) => {
-          setSelectedLead(lead);
-          setIsModalOpen(true);
-        }}
+        onViewDetail={(lead: any) => setSelectedLead(lead)}
       />
-      <style jsx global>{`
-        .custom-select .ant-select-selector {
-          border-radius: 16px !important;
-          background: #f8fafc !important;
-          border: none !important;
-        }
-        .premium-table .ant-table-thead > tr > th {
-          background: #fff !important;
-          color: #94a3b8 !important;
-          font-size: 11px !important;
-          text-transform: uppercase;
-          border-bottom: 1px solid #f1f5f9 !important;
-        }
-        .premium-modal .ant-modal-content {
-          border-radius: 35px !important;
-          padding: 25px !important;
-        }
-        .custom-tabs .ant-tabs-ink-bar {
-          background: #4f46e5 !important;
-          height: 3px !important;
-        }
-      `}</style>
     </div>
   );
 }

@@ -391,6 +391,67 @@ export async function requestPurchaseApproval(leadId: string, values: any) {
 }
 // 2. Phê duyệt nhập kho (Giải nén JSON, tạo Car VÀ tạo CarOwnerHistory)
 
+
+// ================== HELPER PHÊ DUYỆT ==================
+const APPROVER_ROLES = ["ADMIN", "MANAGER", "ADMIN_MANAGER"];
+
+/**
+ * Kiểm tra quyền duyệt + yêu cầu còn đang chờ duyệt.
+ * - ADMIN / quản lý toàn hệ thống: duyệt mọi chi nhánh
+ * - Quản lý chi nhánh: chỉ duyệt yêu cầu của nhân viên chi nhánh mình
+ */
+async function checkApprovalAccess(
+  auth: Awaited<ReturnType<typeof getCurrentUser>>,
+  activityId: string,
+) {
+  if (!auth) return "Phiên đăng nhập đã hết hạn.";
+  if (!APPROVER_ROLES.includes(auth.role) && !auth.isGlobalManager)
+    return "Bạn không có quyền phê duyệt.";
+
+  const act = await db.leadActivity.findUnique({
+    where: { id: activityId },
+    select: { status: true, user: { select: { branchId: true } } },
+  });
+  if (!act) return "Không tìm thấy yêu cầu phê duyệt.";
+  if (!["PENDING_DEAL_APPROVAL", "PENDING_LOSE_APPROVAL"].includes(act.status))
+    return "Yêu cầu này đã được xử lý trước đó. Vui lòng tải lại trang.";
+
+  const isGlobal = auth.role === "ADMIN" || !!auth.isGlobalManager;
+  if (!isGlobal && act.user?.branchId !== auth.branchId)
+    return "Bạn chỉ được duyệt yêu cầu thuộc chi nhánh của mình.";
+  return null;
+}
+
+/** Đổi lỗi kỹ thuật của Prisma sang thông báo dễ hiểu */
+function friendlyDbError(error: any): string {
+  if (error?.code === "P2002") {
+    const target = String(error?.meta?.target || "");
+    if (target.includes("contractNumber"))
+      return "Số hợp đồng đã tồn tại trong hệ thống. Vui lòng kiểm tra và nhập số khác.";
+    if (target.includes("stockCode"))
+      return "Mã kho bị trùng do có người duyệt cùng lúc. Vui lòng bấm duyệt lại.";
+    return "Dữ liệu bị trùng với bản ghi đã có.";
+  }
+  if (error?.code === "P2028")
+    return "Hệ thống xử lý quá lâu (hết thời gian giao dịch). Vui lòng thử lại.";
+  return error?.message || "Lỗi hệ thống, vui lòng thử lại.";
+}
+
+/** Báo lỗi rõ ràng nếu số hợp đồng đã được dùng */
+async function assertContractNumberFree(tx: any, contractNo: string) {
+  const existing = await tx.contract.findUnique({
+    where: { contractNumber: contractNo },
+    select: { type: true, customer: { select: { fullName: true } } },
+  });
+  if (existing) {
+    throw new Error(
+      `Số hợp đồng "${contractNo}" đã được dùng cho hợp đồng ${
+        existing.type === "SALE" ? "bán" : "mua"
+      } của khách ${existing.customer?.fullName || "khác"}. Vui lòng nhập số khác.`,
+    );
+  }
+}
+
 export async function approveCarPurchase(
   activityId: string,
   decision: "APPROVE" | "REJECT",
@@ -398,7 +459,11 @@ export async function approveCarPurchase(
   adminUpdatedData?: any,
 ) {
   const auth = await getCurrentUser();
-  if (!auth) return { success: false, error: "Unauthorized" };
+  const accessError = await checkApprovalAccess(auth, activityId);
+  if (accessError || !auth) return { success: false, error: accessError };
+
+  if (decision === "REJECT" && !reason?.trim())
+    return { success: false, error: "Vui lòng nhập lý do từ chối." };
 
   try {
     const activity = await db.leadActivity.findUnique({
@@ -476,6 +541,15 @@ export async function approveCarPurchase(
           const finalBranchId = staff?.branchId || activity.customer.branchId;
           if (!finalBranchId) throw new Error("Không xác định được chi nhánh.");
 
+          const officialContractNo = String(contractData?.contractNo || "")
+            .trim()
+            .toUpperCase();
+          if (!officialContractNo) throw new Error("Vui lòng nhập số hợp đồng.");
+          if (!contractData?.price || Number(contractData.price) <= 0)
+            throw new Error("Vui lòng nhập giá chốt thu mua.");
+          await assertContractNumberFree(tx, officialContractNo);
+          contractData.contractNo = officialContractNo;
+
           // LỌC DỮ LIỆU SẠCH (Loại bỏ các trường không có trong Schema Car)
           const {
             price,
@@ -503,16 +577,17 @@ export async function approveCarPurchase(
             .toUpperCase();
           const yearSuffix = new Date().getFullYear().toString().slice(-2);
 
-          const lastCar = await tx.car.findFirst({
-            where: {
-              stockCode: { startsWith: `${carTypePrefix}${yearSuffix}` },
-            },
-            orderBy: { stockCode: "desc" },
+          // Lấy số thứ tự lớn nhất theo GIÁ TRỊ SỐ (sắp xếp chuỗi sẽ sai khi vượt 999)
+          const stockPrefix = `${carTypePrefix}${yearSuffix}`;
+          const samePrefixCars = await tx.car.findMany({
+            where: { stockCode: { startsWith: stockPrefix } },
+            select: { stockCode: true },
           });
-          const lastNumber = lastCar
-            ? parseInt(lastCar.stockCode.slice(-3))
-            : 0;
-          const generatedStockCode = `${carTypePrefix}${yearSuffix}${(lastNumber + 1).toString().padStart(3, "0")}`;
+          const lastNumber = samePrefixCars.reduce((max: number, c: any) => {
+            const n = parseInt(c.stockCode.slice(stockPrefix.length), 10);
+            return Number.isFinite(n) && n > max ? n : max;
+          }, 0);
+          const generatedStockCode = `${stockPrefix}${(lastNumber + 1).toString().padStart(3, "0")}`;
 
           // TẠO XE NHẬP KHO
           const createdCar = await tx.car.create({
@@ -556,8 +631,7 @@ export async function approveCarPurchase(
           // ✅ BỔ SUNG: TẠO HỢP ĐỒNG THU MUA (PURCHASE CONTRACT)
           await tx.contract.create({
             data: {
-              contractNumber:
-                contractData.contractNo || `PUR-${generatedStockCode}`, // Ưu tiên số HĐ của Admin hoặc tự sinh
+              contractNumber: contractData.contractNo,
               type: "PURCHASE",
               status: "SIGNED", // Thu mua phê duyệt xong coi như đã ký kết
               customerId: activity.customerId,
@@ -576,7 +650,7 @@ export async function approveCarPurchase(
               carId: createdCar.id,
               customerId: activity.customerId,
               type: "PURCHASE",
-              contractNo: contractNo,
+              contractNo: contractData.contractNo,
               price: contractData.price,
               date: new Date(),
             },
@@ -620,19 +694,19 @@ export async function approveCarPurchase(
           customerName: activity.customer.fullName,
           decision,
           reason,
-          plateNumber: adminUpdatedData.licensePlate,
+          plateNumber: adminUpdatedData?.licensePlate,
           carName: (result as any).carName || "Xe thu mua",
           price: Number(result.price),
         }),
       }).catch((err) => console.error("Mail Error:", err));
     }
 
-    revalidatePath("/dashboard/approvals");
-    revalidatePath("/dashboard/inventory");
-    return { success: true, data: result };
+    revalidatePath("/dashboard/admin/approval-customer");
+    revalidatePath("/dashboard/cars");
+    return { success: true, data: JSON.parse(JSON.stringify(result)) };
   } catch (error: any) {
-    console.error("🔥 Error:", error);
-    return { success: false, error: error.message };
+    console.error("🔥 approveCarPurchase Error:", error);
+    return { success: false, error: friendlyDbError(error) };
   }
 }
 // 3. Cập nhật các trạng thái thông thường (Giữ nguyên)
@@ -707,11 +781,14 @@ export async function getPendingApprovalsAction() {
           select: {
             fullName: true,
             branchId: true,
+            role: true,
+            branch: { select: { name: true } },
           },
         },
         reason: true,
       },
-      orderBy: { createdAt: "desc" },
+      // Yêu cầu chờ lâu nhất lên đầu
+      orderBy: { createdAt: "asc" },
     });
 
     // 4. Chuyển đổi Plain Object an toàn
@@ -1597,9 +1674,8 @@ export async function approveLoseRequestAction(
   note?: string,
 ) {
   const auth = await getCurrentUser();
-  if (!auth || (auth.role !== "ADMIN" && auth.role !== "MANAGER")) {
-    throw new Error("Bạn không có quyền thực hiện thao tác này");
-  }
+  const accessError = await checkApprovalAccess(auth, activityId);
+  if (accessError || !auth) return { success: false, error: accessError };
 
   try {
     // 1. Lấy thông tin Activity và nhân viên đề xuất
@@ -1883,14 +1959,13 @@ export async function approveDealAction(
 ) {
   try {
     const auth = await getCurrentUser();
-    if (
-      !auth ||
-      (auth.role !== "MANAGER" &&
-        !auth.isGlobalManager &&
-        auth.role !== "ADMIN")
-    ) {
-      throw new Error("Bạn không có quyền thực hiện phê duyệt này.");
-    }
+    const accessError = await checkApprovalAccess(auth, activityId);
+    if (accessError) throw new Error(accessError);
+    if (decision === "REJECT" && !adminNote?.trim())
+      throw new Error("Vui lòng nhập lý do từ chối.");
+    const officialContractNo = String(contractNo || "").trim().toUpperCase();
+    if (decision === "APPROVE" && !officialContractNo)
+      throw new Error("Vui lòng nhập số hợp đồng bán.");
 
     // 1. Lấy dữ liệu hồ sơ bao gồm cả Người giới thiệu (Referrer)
     const activity = await db.leadActivity.findUnique({
@@ -1914,16 +1989,33 @@ export async function approveDealAction(
     // 2. Chạy Transaction xử lý Database
     await db.$transaction(
       async (tx) => {
-        const linkedCar = await tx.car.findFirst({
-          where: {
-            status: "BOOKED",
-            contractNumber: contractNo,
-          },
-        });
+        // Tìm xe đang giữ chỗ cho yêu cầu này. Trước đây chỉ tìm theo số HĐ
+        // quản lý nhập -> sửa số HĐ (hoặc bấm Từ chối) là không tìm thấy xe.
+        // Giờ tìm theo mã kho & số HĐ tạm ghi trong yêu cầu của nhân viên.
+        const note = activity.note || "";
+        const stockCodeInNote = note.match(/Xe:\s*([A-Za-z0-9_-]+)/)?.[1];
+        const tempContractNo = note.match(/HĐ:\s*(.+?)\.\s*Xe:/)?.[1]?.trim();
+        const candidates = [tempContractNo, officialContractNo, contractNo].filter(
+          Boolean,
+        ) as string[];
 
-        if (!linkedCar) {
+        const linkedCar =
+          (stockCodeInNote
+            ? await tx.car.findFirst({
+                where: { stockCode: stockCodeInNote, status: "BOOKED" },
+              })
+            : null) ||
+          (candidates.length
+            ? await tx.car.findFirst({
+                where: { status: "BOOKED", contractNumber: { in: candidates } },
+              })
+            : null);
+
+        if (!linkedCar && decision === "APPROVE") {
           throw new Error(
-            `Không tìm thấy xe đang đặt cọc với số HĐ: ${contractNo}`,
+            `Không tìm thấy xe đang giữ chỗ cho yêu cầu này${
+              stockCodeInNote ? ` (mã kho ${stockCodeInNote})` : ""
+            }. Xe có thể đã bị bán hoặc hủy giữ chỗ.`,
           );
         }
 
@@ -1934,10 +2026,12 @@ export async function approveDealAction(
             data: { status: "FOLLOW_UP" },
           });
 
-          await tx.car.update({
-            where: { id: linkedCar.id },
-            data: { status: "READY_FOR_SALE", contractNumber: null },
-          });
+          if (linkedCar) {
+            await tx.car.update({
+              where: { id: linkedCar.id },
+              data: { status: "READY_FOR_SALE", contractNumber: null },
+            });
+          }
 
           await tx.task.create({
             data: {
@@ -1961,7 +2055,8 @@ export async function approveDealAction(
           });
         } else {
           // --- LUỒNG PHÊ DUYỆT ---
-          if (!contractNo) throw new Error("Thiếu số hợp đồng.");
+          if (!linkedCar) throw new Error("Không tìm thấy xe giữ chỗ.");
+          await assertContractNumberFree(tx, officialContractNo);
 
           await tx.customer.update({
             where: { id: customerId },
@@ -1970,7 +2065,7 @@ export async function approveDealAction(
 
           await tx.contract.create({
             data: {
-              contractNumber: contractNo,
+              contractNumber: officialContractNo,
               type: "SALE",
               status: "SIGNED",
               customerId: customerId,
@@ -1985,21 +2080,21 @@ export async function approveDealAction(
 
           await tx.car.update({
             where: { id: linkedCar.id },
-            data: { contractNumber: contractNo },
+            data: { contractNumber: officialContractNo },
           });
 
           await tx.leadActivity.update({
             where: { id: activityId },
             data: {
               status: "DEAL_DONE",
-              note: `✅ [PHÊ DUYỆT]: Đã tạo hợp đồng số ${contractNo}.`,
+              note: `✅ [PHÊ DUYỆT]: Đã tạo hợp đồng số ${officialContractNo}.`,
             },
           });
         }
 
         // Chuẩn bị danh sách email nhận thông báo
         emailData = {
-          carName: linkedCar.modelName,
+          carName: linkedCar?.modelName || "Xe",
           customerName: activity.customer?.fullName,
           staffEmail: activity.user?.email,
           staffName: activity.user?.fullName,
@@ -2016,7 +2111,7 @@ export async function approveDealAction(
       customerName: emailData.customerName,
       decision,
       adminNote,
-      contractNo,
+      contractNo: officialContractNo || contractNo,
       carName: emailData.carName,
     });
 
@@ -2030,8 +2125,8 @@ export async function approveDealAction(
           ? `🎉 [THÀNH CÔNG] Phê duyệt bán xe: ${emailData.customerName}`
           : `⚠️ [THÔNG BÁO] Kết quả phê duyệt hồ sơ: ${emailData.customerName}`;
 
-      // Gửi mail song song cho tất cả người nhận
-      await Promise.all(
+      // Gửi mail chạy nền: không bắt người duyệt phải chờ mail gửi xong
+      void Promise.all(
         recipients.map((email) =>
           sendMail({
             to: email,
@@ -2042,14 +2137,14 @@ export async function approveDealAction(
       );
     }
 
-    revalidatePath("/dashboard/approvals");
-    revalidatePath("/dashboard/inventory");
-    revalidatePath("/dashboard/contracts");
+    revalidatePath("/dashboard/admin/approval-customer");
+    revalidatePath("/dashboard/cars");
+    revalidatePath("/dashboard/contract");
 
     return { success: true };
   } catch (error: any) {
     console.error("🔥 Error in approveDealAction:", error);
-    return { success: false, error: error.message };
+    return { success: false, error: friendlyDbError(error) };
   }
 }
 // actions/task-actions.ts

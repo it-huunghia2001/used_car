@@ -28,6 +28,7 @@ import {
   SwapOutlined,
   DashboardOutlined,
 } from "@ant-design/icons";
+import { ModalTitle } from "@/components/workspace/ui";
 import { selfCreateCustomerAction } from "@/actions/task-actions";
 
 const { Title, Text } = Typography;
@@ -132,19 +133,11 @@ export default function ModalSelfAddCustomer({
   return (
     <Modal
       title={
-        <Space size={12} className="py-2">
-          <div className="bg-blue-600 p-2 rounded-xl flex items-center justify-center shadow-lg shadow-blue-200">
-            <UserAddOutlined className="text-white text-xl" />
-          </div>
-          <div className="flex flex-col">
-            <Text className="uppercase font-black text-slate-800 tracking-wider">
-              Tạo Hồ Sơ Khách Hàng
-            </Text>
-            <Text className="text-[10px] text-blue-500 font-bold uppercase italic">
-              Chế độ: Tự khai thác
-            </Text>
-          </div>
-        </Space>
+        <ModalTitle
+          icon={<UserAddOutlined />}
+          title="Thêm khách hàng tự khai thác"
+          subtitle="Khách sẽ được giao cho bạn chăm sóc"
+        />
       }
       open={isOpen}
       onCancel={onClose}
@@ -152,8 +145,8 @@ export default function ModalSelfAddCustomer({
       confirmLoading={loading}
       width={800}
       centered
-      okText="Xác nhận & Lưu hồ sơ"
-      cancelText="Hủy bỏ"
+      okText="Lưu hồ sơ"
+      cancelText="Hủy"
       maskClosable={false}
     >
       <Form

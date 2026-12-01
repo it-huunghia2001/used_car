@@ -6,7 +6,8 @@ export async function POST() {
   // Xóa cookie token
   res.cookies.set("used-car", "", {
     httpOnly: true,
-    secure: false,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
     expires: new Date(0), // set ngày hết hạn về quá khứ để xóa
     path: "/",
   });

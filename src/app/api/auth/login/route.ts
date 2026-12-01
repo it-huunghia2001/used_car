@@ -3,10 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { SignJWT } from "jose";
 import { db } from "@/lib/db";
-
-const JWT_SECRET = new TextEncoder().encode(
-  process.env.JWT_SECRET || "supersecretkey",
-);
+import { getJwtSecret } from "@/lib/jwt-secret";
 const APP_NAME = "used-car";
 const LONG_EXPIRY_TOKEN = "3650d"; // 10 năm
 const LONG_EXPIRY_COOKIE = 60 * 60 * 24 * 365 * 10; // 10 năm tính bằng giây
@@ -54,7 +51,7 @@ export async function POST(req: NextRequest) {
       .setProtectedHeader({ alg: "HS256" })
       .setIssuedAt()
       .setExpirationTime(LONG_EXPIRY_TOKEN)
-      .sign(JWT_SECRET);
+      .sign(getJwtSecret());
 
     const response = NextResponse.json(
       {

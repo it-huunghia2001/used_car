@@ -49,9 +49,9 @@ export async function getExportCustomerData(
     if (branchId && branchId !== "ALL") {
       whereClause.branchId = branchId;
     }
-  } else if (user.role === "MANAGER") {
+  } else if (user.role === "MANAGER" || user.role === "ADMIN_MANAGER") {
     // Quản lý chi nhánh: xuất theo branchId của họ
-    whereClause.branchId = user.branchId;
+    whereClause.branchId = user.branchId ?? "___NONE___";
   } else {
     // Mặc định (Sale...): chỉ xuất khách của chính mình
     whereClause.branchId = user.branchId;

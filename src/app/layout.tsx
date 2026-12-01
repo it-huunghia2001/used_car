@@ -1,15 +1,13 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { Metadata } from "next";
 import "./globals.css";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Be_Vietnam_Pro } from "next/font/google";
 import { Providers } from "./providers";
 import AppLayout from "@/components/appLayout";
 import { cookies } from "next/headers";
 import jwt from "jsonwebtoken";
+import { getJwtSecretString } from "@/lib/jwt-secret";
 
-// --- IMPORT CHO ANT DESIGN TIẾNG VIỆT ---
-import { ConfigProvider } from "antd";
-import viVN from "antd/locale/vi_VN";
 import dayjs from "dayjs";
 import "dayjs/locale/vi";
 
@@ -26,22 +24,19 @@ type Role =
   | "SALE_MANAGER"
   | "ADMIN_MANAGER";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
+// Geist không có subset tiếng Việt -> dấu bị render bằng font dự phòng.
+// Be Vietnam Pro hỗ trợ đầy đủ tiếng Việt.
+const appFont = Be_Vietnam_Pro({
+  variable: "--font-app",
+  subsets: ["latin", "vietnamese"],
+  weight: ["400", "500", "600", "700", "800"],
+  display: "swap",
 });
 
 export const metadata: Metadata = {
   title: "Xe cũ Toyota Bình Dương",
-  description: "used_car",
+  description: "Hệ thống quản lý thu mua & bán xe cũ - Toyota Bình Dương",
 };
-
-const JWT_SECRET = process.env.JWT_SECRET || "";
 
 export default async function RootLayout({
   children,
@@ -53,7 +48,7 @@ export default async function RootLayout({
   let isGobal = false;
   if (token) {
     try {
-      const payload = (await jwt.verify(token, JWT_SECRET!)) as any;
+      const payload = (await jwt.verify(token, getJwtSecretString())) as any;
       role = payload.role;
       isGobal = payload.isGlobalManager;
     } catch (err) {
@@ -62,18 +57,15 @@ export default async function RootLayout({
   }
 
   return (
-    <html lang="vi">
+    <html lang="vi" className={appFont.variable}>
       <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased h-screen`}
+        className="antialiased"
       >
-        {/* Bọc ConfigProvider quanh Providers hoặc AppLayout */}
-        <ConfigProvider locale={viVN}>
-          <Providers>
-            <AppLayout isGobal={isGobal} role={role}>
-              {children}
-            </AppLayout>
-          </Providers>
-        </ConfigProvider>
+        <Providers>
+          <AppLayout isGobal={isGobal} role={role}>
+            {children}
+          </AppLayout>
+        </Providers>
       </body>
     </html>
   );

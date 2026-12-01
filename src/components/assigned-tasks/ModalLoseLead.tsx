@@ -8,7 +8,6 @@ import {
   Select,
   Input,
   Typography,
-  Divider,
   Space,
   Alert,
 } from "antd";
@@ -17,6 +16,7 @@ import {
   InfoCircleOutlined,
   LoadingOutlined,
 } from "@ant-design/icons";
+import { ModalTitle } from "@/components/workspace/ui";
 import { LeadStatus } from "@prisma/client";
 
 const { Text } = Typography;
@@ -74,34 +74,26 @@ export default function ModalLoseLead({
       confirmLoading={loading}
       okButtonProps={{ danger: true, className: "rounded-lg h-10" }}
       cancelButtonProps={{ className: "rounded-lg h-10" }}
-      okText="Gửi yêu cầu phê duyệt"
+      okText="Gửi yêu cầu duyệt"
+      cancelText="Hủy"
       title={
-        <Space>
-          <ExclamationCircleOutlined className="text-red-500" />
-          <span className="uppercase font-bold text-slate-700">
-            Dừng xử lý hồ sơ khách hàng
-          </span>
-        </Space>
+        <ModalTitle
+          tone="red"
+          icon={<ExclamationCircleOutlined />}
+          title="Dừng xử lý hồ sơ"
+          subtitle={selectedLead?.customer?.fullName || selectedLead?.fullName}
+        />
       }
       centered
       width={520}
     >
       <Alert
-        className="mb-6 mt-2 rounded-xl"
-        message={
-          <Text strong className="text-red-800">
-            Hồ sơ: {selectedLead?.customer?.fullName || selectedLead?.fullName}
-          </Text>
-        }
-        description={
-          <Text className="text-red-600 text-xs">
-            Sau khi gửi, hồ sơ sẽ chuyển sang trạng thái <b>Chờ phê duyệt</b>.
-            Bạn sẽ không thể thao tác cho đến khi Quản lý duyệt yêu cầu này.
-          </Text>
-        }
-        type="error"
+        className="mb-4! mt-2!"
+        type="warning"
         showIcon
         icon={<InfoCircleOutlined />}
+        message="Hồ sơ sẽ chuyển sang Chờ phê duyệt"
+        description="Bạn không thể thao tác hồ sơ này cho đến khi quản lý duyệt yêu cầu."
       />
 
       <Form
@@ -114,7 +106,7 @@ export default function ModalLoseLead({
           name="status"
           label={
             <Text strong className="text-slate-600">
-              Phân loại lưu trữ:
+              Chuyển hồ sơ sang
             </Text>
           }
         >
@@ -124,15 +116,15 @@ export default function ModalLoseLead({
             className="w-full"
             options={[
               {
-                label: "🔴 LOST - Khách không mua/bán nữa",
+                label: "Thất bại – khách không mua/bán nữa",
                 value: "LOSE",
               },
               {
-                label: "🟣 Đóng băng (Frozen) - Tạm dừng chăm sóc",
+                label: "Đóng băng – tạm dừng chăm sóc",
                 value: "FROZEN",
               },
               {
-                label: "🟡 Chờ xem xe (Pending View) - Đang sắp xếp lịch",
+                label: "Chờ xem xe – đang sắp xếp lịch",
                 value: "PENDING_VIEW",
               },
             ]}
@@ -143,7 +135,7 @@ export default function ModalLoseLead({
           name="reasonId"
           label={
             <Text strong className="text-slate-600">
-              Lý do cụ thể (Do Admin cấu hình):
+              Lý do
             </Text>
           }
           rules={[{ required: true, message: "Vui lòng chọn lý do cụ thể" }]}
@@ -153,7 +145,7 @@ export default function ModalLoseLead({
             placeholder={
               reasons.length > 0
                 ? "Chọn lý do từ danh sách..."
-                : "admin chưa setup lý do"
+                : "Chưa có lý do nào được cấu hình"
             }
             options={reasons.map((r) => ({ label: r.content, value: r.id }))}
             showSearch
@@ -171,13 +163,12 @@ export default function ModalLoseLead({
           />
         </Form.Item>
 
-        <Divider className="my-4" />
 
         <Form.Item
           name="note"
           label={
             <Text strong className="text-slate-600">
-              Giải trình chi tiết với Quản lý:
+              Giải trình với quản lý
             </Text>
           }
           rules={[
