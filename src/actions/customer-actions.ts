@@ -578,6 +578,14 @@ export async function assignCustomerAction(
   staffId: string,
 ) {
   try {
+    const currentUser = await getCurrentUser();
+    if (
+      !currentUser ||
+      !["ADMIN", "MANAGER", "ADMIN_MANAGER"].includes(currentUser.role)
+    ) {
+      return { success: false, error: "Bạn không có quyền phân bổ khách." };
+    }
+
     const now = new Date();
 
     await db.$transaction(async (tx) => {
@@ -618,7 +626,7 @@ export async function assignCustomerAction(
           customerId,
           status: LeadStatus.ASSIGNED,
           note: `Quản lý đã phân bổ khách hàng này cho bạn.`,
-          createdById: staffId, // Hoặc ID của người thực hiện phân bổ
+          createdById: currentUser.id, // Người thực hiện phân bổ (quản lý)
         },
       });
 
@@ -644,6 +652,8 @@ export async function assignCustomerAction(
 export async function getCustomersAction(filters?: {
   searchText?: string;
   carModelName?: string;
+  type?: string;
+  status?: string; // giá trị LeadStatus hoặc "UNASSIGNED"
   page?: number;
   pageSize?: number;
 }) {
@@ -684,7 +694,19 @@ export async function getCustomersAction(filters?: {
         carModel: { name: { contains: filters.carModelName } },
       });
     }
-    if (andConditions.length > 0) where.AND = andConditions;
+    if (filters?.type) {
+      andConditions.push({ type: filters.type });
+    }
+    if (andConditions.length > 0) where.AND = [...andConditions];
+
+    // Bộ lọc nền (chưa lọc trạng thái) dùng để đếm số lượng theo trạng thái
+    const baseWhere = { ...where, AND: [...andConditions] };
+
+    if (filters?.status === "UNASSIGNED") {
+      where.AND = [...andConditions, { assignedToId: null }];
+    } else if (filters?.status) {
+      where.AND = [...andConditions, { status: filters.status }];
+    }
 
     // Định nghĩa cấu trúc select an toàn cho Type-safety
     const marketingSelect = {
@@ -705,6 +727,19 @@ export async function getCustomersAction(filters?: {
       phone: true,
       status: true,
       createdAt: true,
+      // Các trường dưới đây trước đây KHÔNG được select nên UI hiển thị rỗng
+      // (nhu cầu, biển số, ô "Nhân viên phụ trách"...)
+      type: true,
+      source: true,
+      licensePlate: true,
+      carYear: true,
+      budget: true,
+      expectedPrice: true,
+      note: true,
+      province: true,
+      assignedToId: true,
+      assignedAt: true,
+      tradeInModel: { select: { name: true } },
       assignedTo: { select: { fullName: true, id: true } },
       branch: { select: { name: true } },
       carModel: { select: { name: true } },
@@ -718,6 +753,7 @@ export async function getCustomersAction(filters?: {
       activities: {
         select: {
           id: true,
+          status: true,
           note: true,
           createdAt: true,
           user: { select: { fullName: true } },
@@ -727,7 +763,7 @@ export async function getCustomersAction(filters?: {
     };
 
     // Thực thi truy vấn
-    const [total, rawCustomers] = await Promise.all([
+    const [total, rawCustomers, groups, unassigned] = await Promise.all([
       db.customer.count({ where }),
       db.customer.findMany({
         where,
@@ -736,7 +772,22 @@ export async function getCustomersAction(filters?: {
         skip,
         take: pageSize,
       }),
+      db.customer.groupBy({
+        by: ["status"],
+        where: baseWhere,
+        _count: { _all: true },
+      }),
+      db.customer.count({ where: { ...baseWhere, AND: [...andConditions, { assignedToId: null }] } }),
     ]);
+
+    // Thống kê theo trạng thái trên TOÀN BỘ dữ liệu (không chỉ trang hiện tại)
+    const statusCounts: Record<string, number> = { UNASSIGNED: unassigned };
+    let all = 0;
+    for (const g of groups as any[]) {
+      statusCounts[g.status] = g._count._all;
+      all += g._count._all;
+    }
+    statusCounts.ALL = all;
 
     // Xử lý sắp xếp activities cho admin (nếu cần)
     const data = rawCustomers.map((customer: any) => {
@@ -751,6 +802,7 @@ export async function getCustomersAction(filters?: {
 
     return {
       data,
+      statusCounts,
       pagination: {
         total,
         page,
@@ -762,6 +814,7 @@ export async function getCustomersAction(filters?: {
     console.error("Lỗi getCustomersAction:", error);
     return {
       data: [],
+      statusCounts: {} as Record<string, number>,
       pagination: { total: 0, page: 1, pageSize: 10, totalPages: 0 },
     };
   }
@@ -1005,13 +1058,13 @@ export async function getLeadsAction(params: {
         },
       });
     }
-  } else if (role === "MANAGER") {
-    // MANAGER: Xem được toàn bộ khách hàng thuộc chi nhánh của mình
-    const managerBranchId = branch || branchId || user.branchId;
-    if (!managerBranchId) {
+  } else if (role === "MANAGER" || role === "ADMIN_MANAGER") {
+    // Quản lý chi nhánh: CHỈ xem chi nhánh của mình.
+    // Bỏ qua tham số `branch` từ client (trước đây truyền branch khác vào là xem được).
+    if (!branchId) {
       whereClause.AND.push({ id: "___NONE___" });
     } else {
-      whereClause.AND.push({ branchId: managerBranchId });
+      whereClause.AND.push({ branchId });
     }
   } else {
     // Staff: Chỉ thấy khách mình được phân công hoặc mình giới thiệu
@@ -1023,10 +1076,8 @@ export async function getLeadsAction(params: {
   // --- 3. LỌC THEO TRẠNG THÁI ---
 
   if (type && type !== "ALL") {
-    if (type === "BUY") {
-      whereClause.AND.push({ type: "BUY" });
-    } else if (type === "SELL") {
-      whereClause.AND.push({ type: "SELL" });
+    if (["BUY", "SELL", "VALUATION"].includes(type)) {
+      whereClause.AND.push({ type });
     } else if (type === "TRADE") {
       // Lọc các loại liên quan đến trao đổi (đổi xe mới hoặc xe cũ)
       whereClause.AND.push({
@@ -1035,14 +1086,20 @@ export async function getLeadsAction(params: {
     }
   }
 
-  if (status && status !== "ALL") {
-    whereClause.AND.push({ status: status });
-  }
+  const statusCondition =
+    status && status !== "ALL" ? { status: status } : null;
+  if (statusCondition) whereClause.AND.push(statusCondition);
   if (startDate || endDate) {
+    // Tính theo giờ Việt Nam và lấy trọn ngày kết thúc
+    // (trước đây new Date("YYYY-MM-DD") = 00:00 UTC nên mất dữ liệu ngày cuối)
     whereClause.AND.push({
       createdAt: {
-        ...(startDate && { gte: new Date(startDate) }),
-        ...(endDate && { lte: new Date(endDate) }),
+        ...(startDate && {
+          gte: dayjs.tz(startDate, "Asia/Ho_Chi_Minh").startOf("day").toDate(),
+        }),
+        ...(endDate && {
+          lte: dayjs.tz(endDate, "Asia/Ho_Chi_Minh").endOf("day").toDate(),
+        }),
       },
     });
   }
@@ -1062,8 +1119,13 @@ export async function getLeadsAction(params: {
     });
   }
 
+  // Điều kiện không gồm trạng thái -> để đếm số lượng theo từng trạng thái
+  const countWhere = {
+    AND: whereClause.AND.filter((c: any) => c !== statusCondition),
+  };
+
   // --- 5. TRUY VẤN ---
-  const [data, total] = await Promise.all([
+  const [data, total, groups] = await Promise.all([
     db.customer.findMany({
       where: whereClause,
       include: {
@@ -1071,6 +1133,7 @@ export async function getLeadsAction(params: {
         referrer: { select: { fullName: true, role: true } },
         branch: { select: { name: true } },
         carModel: { select: { name: true } },
+        tradeInModel: { select: { name: true } },
         leadCar: true,
         activities: {
           orderBy: { createdAt: "desc" },
@@ -1083,12 +1146,23 @@ export async function getLeadsAction(params: {
       take: limit,
     }),
     db.customer.count({ where: whereClause }),
+    db.customer.groupBy({
+      by: ["status"],
+      where: countWhere,
+      _count: { _all: true },
+    }),
   ]);
+
+  const statusCounts: Record<string, number> = { ALL: 0 };
+  for (const g of groups as any[]) {
+    statusCounts[g.status] = g._count._all;
+    statusCounts.ALL += g._count._all;
+  }
 
   // --- 6. SERIALIZE DECIMAL ---
   const serializedData = JSON.parse(JSON.stringify(data));
 
-  return { data: serializedData, total };
+  return { data: serializedData, total, statusCounts };
 }
 
 // actions/customer-actions.ts
@@ -1102,8 +1176,9 @@ export async function getOverdueCustomersAction(params: {
 
   const sixtyDaysAgo = dayjs().subtract(60, "day").toDate();
 
-  // Phân quyền: Admin xem tất cả, Quản lý chi nhánh chỉ xem chi nhánh của mình
-  const isAdmin = ["ADMIN", "ADMIN_MANAGER"].includes(auth.role);
+  // Phân quyền: Admin / quản lý toàn hệ thống xem tất cả,
+  // còn lại chỉ xem chi nhánh của mình
+  const isAdmin = auth.role === "ADMIN" || !!auth.isGlobalManager;
 
   const where: any = {
     createdAt: { lt: sixtyDaysAgo },
@@ -1686,9 +1761,33 @@ export async function deleteCustomerAction(customerId: string) {
     const auth = await getCurrentUser();
     if (!auth || !auth.id) throw new Error("Phiên đăng nhập hết hạn.");
 
-    // Lưu ý: Có thể thêm kiểm tra Role ở đây, ví dụ chỉ ADMIN mới được xóa
-    if (auth.role !== "ADMIN" || !auth.isGlobalManager)
-      throw new Error("Bạn không có quyền thực hiện thao tác này.");
+    const customer = await db.customer.findUnique({
+      where: { id: customerId },
+      select: {
+        branchId: true,
+        _count: { select: { contracts: true, ownerHistories: true } },
+      },
+    });
+    if (!customer) throw new Error("Không tìm thấy khách hàng.");
+
+    // Quyền xóa:
+    // - ADMIN / quản lý toàn hệ thống: xóa mọi khách
+    // - Quản lý chi nhánh (MANAGER): chỉ xóa khách thuộc chi nhánh của mình
+    // (Trước đây điều kiện viết sai `role !== "ADMIN" || !isGlobalManager`
+    //  nên chỉ ADMIN đồng thời là global manager mới xóa được.)
+    const isGlobal = auth.role === "ADMIN" || !!auth.isGlobalManager;
+    const isOwnBranchManager =
+      auth.role === "MANAGER" &&
+      !!auth.branchId &&
+      customer.branchId === auth.branchId;
+    if (!isGlobal && !isOwnBranchManager)
+      throw new Error("Bạn chỉ được xóa khách hàng thuộc chi nhánh của mình.");
+
+    // Không xóa khách đã có hợp đồng / lịch sử sở hữu xe (dữ liệu pháp lý)
+    if (customer._count.contracts > 0)
+      throw new Error("Khách hàng đã có hợp đồng, không thể xóa.");
+    if (customer._count.ownerHistories > 0)
+      throw new Error("Khách hàng đã có lịch sử sở hữu xe, không thể xóa.");
 
     // 2. Thực hiện xóa trong Transaction
     await db.$transaction(async (tx) => {
@@ -1715,6 +1814,7 @@ export async function deleteCustomerAction(customerId: string) {
 
     // 3. Làm mới cache dữ liệu
     revalidatePath("/dashboard/customers");
+    revalidatePath("/dashboard/lead");
 
     return {
       success: true,
@@ -2181,6 +2281,27 @@ export const handleExportFullCustomerExcel = async (
 };
 
 // handleExportFullCustomerExcelManager giữ NGUYÊN không đổi, để dưới như file gốc
+
+/** Thông tin phạm vi xem / quyền thao tác cho trang Danh sách tổng */
+export async function getLeadPageContextAction() {
+  const auth = await getCurrentUser();
+  if (!auth) return null;
+  const isGlobal = auth.role === "ADMIN" || !!auth.isGlobalManager;
+  const branch = auth.branchId
+    ? await db.branch.findUnique({
+        where: { id: auth.branchId },
+        select: { name: true },
+      })
+    : null;
+  return {
+    role: auth.role as string,
+    branchId: auth.branchId as string | null,
+    branchName: branch?.name ?? null,
+    isGlobal,
+    canDeleteAny: isGlobal,
+    canDeleteOwnBranch: auth.role === "MANAGER",
+  };
+}
 
 export async function getCurrentUserRoleAction() {
   const auth = await getCurrentUser();

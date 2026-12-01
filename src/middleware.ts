@@ -2,9 +2,53 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { jwtVerify } from "jose";
+import { getJwtSecret } from "@/lib/jwt-secret";
 
-const JWT_SECRET = process.env.JWT_SECRET!;
 const APP_NAME = "used-car";
+
+// API không cần đăng nhập
+const PUBLIC_API = ["/api/auth/login", "/api/auth/logout", "/api/auth/me"];
+
+// API chỉ dành cho một số role
+const API_ROLE_PERMISSIONS: Record<string, string[]> = {
+  "/api/push/send-single": ["ADMIN"],
+  "/api/test-email": ["ADMIN"],
+};
+
+async function verifyToken(token: string | undefined) {
+  if (!token) return null;
+  try {
+    const { payload } = await jwtVerify(token, getJwtSecret());
+    if (payload.appName !== APP_NAME) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+// 🔐 Bảo vệ toàn bộ /api/* (trước đây /api được coi là public)
+async function guardApi(req: NextRequest, pathname: string) {
+  if (PUBLIC_API.some((p) => pathname === p)) return NextResponse.next();
+
+  const payload = await verifyToken(req.cookies.get("used-car")?.value);
+  if (!payload) {
+    return NextResponse.json(
+      { success: false, error: "Chưa đăng nhập" },
+      { status: 401 },
+    );
+  }
+
+  const role = (payload.role as string) || "";
+  for (const [route, roles] of Object.entries(API_ROLE_PERMISSIONS)) {
+    if (pathname.startsWith(route) && !roles.includes(role)) {
+      return NextResponse.json(
+        { success: false, error: "Không có quyền" },
+        { status: 403 },
+      );
+    }
+  }
+  return NextResponse.next();
+}
 
 // 🔐 ĐỊNH NGHĨA QUYỀN TRUY CẬP DỰA TRÊN SIDEBAR
 const ROLE_PERMISSIONS: Record<string, string[]> = {
@@ -145,10 +189,11 @@ const ROLE_PERMISSIONS: Record<string, string[]> = {
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
+  if (pathname.startsWith("/api")) return guardApi(req, pathname);
+
   // 1. Public routes
   const isPublic = [
     "/login",
-    "/api",
     "/_next",
     "/favicon",
     "/robots",
@@ -172,8 +217,7 @@ export async function middleware(req: NextRequest) {
   if (!token) return NextResponse.redirect(new URL("/login", baseUrl));
 
   try {
-    const secret = new TextEncoder().encode(JWT_SECRET);
-    const { payload } = await jwtVerify(token, secret);
+    const { payload } = await jwtVerify(token, getJwtSecret());
 
     if (payload.appName !== APP_NAME)
       return NextResponse.redirect(new URL("/login", baseUrl));
@@ -228,5 +272,5 @@ export async function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|api/auth).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
 };

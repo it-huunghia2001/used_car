@@ -24,6 +24,7 @@ import {
   EditOutlined,
   HistoryOutlined,
 } from "@ant-design/icons";
+import { ModalTitle } from "@/components/workspace/ui";
 import dayjs from "dayjs";
 import { getLeadDetail } from "@/actions/profile-actions";
 import { updateFullLeadDetail } from "@/actions/lead-actions";
@@ -83,7 +84,6 @@ export default function ModalDetailCustomer({
       setFullDetail(res);
 
       customerData = res || customerData; // Cập nhật lại customerData với dữ liệu mới
-      console.log("Fetched Lead Detail:", res);
       if (res) {
         // Fill dữ liệu vào Form
         const formValues = {
@@ -199,65 +199,67 @@ export default function ModalDetailCustomer({
   return (
     <Modal
       title={
-        <Space>
-          <div className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center text-white shadow-lg shadow-indigo-200">
-            <IdcardOutlined />
-          </div>
-          <span className="font-bold text-slate-800 uppercase tracking-tight">
-            Hồ sơ khách hàng chi tiết
-          </span>
-        </Space>
+        <ModalTitle
+          icon={<IdcardOutlined />}
+          title="Hồ sơ khách hàng"
+          subtitle={
+            customerData?.fullName
+              ? `${customerData.fullName}${customerData.phone ? ` · ${customerData.phone}` : ""}`
+              : undefined
+          }
+        />
       }
       open={isOpen}
       onCancel={onClose}
-      width={1300}
+      width={1200}
       centered
-      footer={[
-        <Button
-          key="close"
-          onClick={onClose}
-          size="large"
-          className="rounded-xl"
-        >
-          Đóng
-        </Button>,
-        !loading &&
-          (isEditing ? (
-            <Space>
-              <Button
-                size="large"
-                onClick={() => setIsEditing(false)}
-                className="rounded-lg ml-4"
-              >
-                Hủy
+      styles={{ body: { paddingTop: 8 } }}
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            {onContactClick && !isEditing && (
+              <Button icon={<PhoneOutlined />} onClick={onContactClick}>
+                Ghi nhận tương tác
               </Button>
-              <Button
-                size="large"
-                type="primary"
-                icon={<SaveOutlined />}
-                onClick={handleSave}
-                loading={loading}
-                className="rounded-lg bg-indigo-600 mr-4"
-              >
-                Lưu thay đổi
-              </Button>
-            </Space>
-          ) : (
-            <Button
-              size="large"
-              icon={<EditOutlined />}
-              onClick={() => setIsEditing(true)}
-              className="rounded-lg border-indigo-200 text-indigo-600"
-            >
-              Chỉnh sửa
-            </Button>
-          )),
-      ]}
+            )}
+          </div>
+          <div className="flex gap-2">
+            {isEditing ? (
+              <>
+                <Button onClick={() => setIsEditing(false)} disabled={loading}>
+                  Hủy sửa
+                </Button>
+                <Button
+                  type="primary"
+                  icon={<SaveOutlined />}
+                  onClick={handleSave}
+                  loading={loading}
+                >
+                  Lưu thay đổi
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button onClick={onClose}>Đóng</Button>
+                <Button
+                  type="primary"
+                  ghost
+                  icon={<EditOutlined />}
+                  disabled={loading && !fullDetail}
+                  onClick={() => setIsEditing(true)}
+                >
+                  Chỉnh sửa hồ sơ
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
+      }
     >
-      <div className="max-h-[78vh] overflow-y-auto px-1 custom-scrollbar overflow-x-hidden pt-2">
+      <div className="max-h-[72vh] overflow-y-auto overflow-x-hidden pr-1">
         {/* Banner Loading State */}
         {loading && !fullDetail ? (
-          <Card className="mb-6 rounded-3xl bg-slate-900 border-none">
+          <Card className="mb-4 rounded-xl">
             <Skeleton
               avatar
               active
@@ -276,48 +278,22 @@ export default function ModalDetailCustomer({
           />
         )}
         <Form form={form} layout="vertical">
-          <Row gutter={[24, 24]}>
+          <Row gutter={[16, 16]}>
             {/* Cột trái: Thông tin xe */}
             <Col lg={17} md={24} span={24}>
               <Card
-                className="shadow-sm rounded-[2rem] border-slate-100 overflow-hidden"
+                size="small"
+                className="rounded-xl"
                 title={
-                  <Space>
-                    <CarOutlined className="text-indigo-600" />
-                    <span className="font-bold uppercase text-[13px] tracking-wider text-slate-600">
-                      Thông tin phương tiện & Giám định
-                    </span>
-                  </Space>
-                }
-                extra={
-                  !loading &&
-                  (isEditing ? (
-                    <Space>
-                      <Button
-                        onClick={() => setIsEditing(false)}
-                        className="rounded-lg"
-                      >
-                        Hủy
-                      </Button>
-                      <Button
-                        type="primary"
-                        icon={<SaveOutlined />}
-                        onClick={handleSave}
-                        loading={loading}
-                        className="rounded-lg bg-indigo-600"
-                      >
-                        Lưu thay đổi
-                      </Button>
-                    </Space>
-                  ) : (
-                    <Button
-                      icon={<EditOutlined />}
-                      onClick={() => setIsEditing(true)}
-                      className="rounded-lg border-indigo-200 text-indigo-600"
-                    >
-                      Chỉnh sửa
-                    </Button>
-                  ))
+                  <span className="text-sm font-semibold text-gray-800">
+                    <CarOutlined className="text-blue-700 mr-2" />
+                    Thông tin xe & giám định
+                    {isEditing && (
+                      <span className="ml-2 text-xs font-normal text-amber-600">
+                        (đang chỉnh sửa)
+                      </span>
+                    )}
+                  </span>
                 }
               >
                 {loading && !fullDetail ? (
@@ -350,15 +326,18 @@ export default function ModalDetailCustomer({
             {/* Cột phải: Timeline */}
             <Col lg={7} md={24} span={24}>
               <Card
-                className="shadow-sm rounded-[2rem] border-slate-100 min-h-[400px]"
+                size="small"
+                className="rounded-xl lg:sticky lg:top-0"
                 title={
-                  <Space>
-                    <HistoryOutlined className="text-indigo-600" />
-                    <span className="font-bold uppercase text-[13px] tracking-wider text-slate-600">
-                      Lịch sử tương tác
+                  <span className="text-sm font-semibold text-gray-800">
+                    <HistoryOutlined className="text-blue-700 mr-2" />
+                    Lịch sử tương tác
+                    <span className="ml-2 text-xs font-normal text-gray-500">
+                      {customerData.activities?.length || 0}
                     </span>
-                  </Space>
+                  </span>
                 }
+                styles={{ body: { maxHeight: "60vh", overflowY: "auto" } }}
               >
                 {loading && !fullDetail ? (
                   <Skeleton active paragraph={{ rows: 10 }} />

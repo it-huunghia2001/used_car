@@ -30,8 +30,8 @@ interface Props {
   onClose: () => void;
   selectedActivity: any;
   loading: boolean;
-  onApprove: (data: any) => Promise<void>;
-  onReject: (reason: string) => Promise<void>;
+  onApprove: (data: any) => Promise<unknown>;
+  onReject: (reason: string) => Promise<unknown>;
 }
 
 export default function ModalApprovalSalesDetail({
@@ -48,11 +48,13 @@ export default function ModalApprovalSalesDetail({
   const rawNote = selectedActivity?.note || "";
 
   // 1. Trích xuất số hợp đồng: Tìm sau "HĐ: " đến trước dấu "." hoặc "|"
-  const contractNoMatch = rawNote.match(/HĐ:\s*([^.|]*)/);
+  // Lấy phần giữa "HĐ:" và ". Xe:" (số HĐ có thể chứa dấu chấm)
+  const contractNoMatch =
+    rawNote.match(/HĐ:\s*(.+?)\.\s*Xe:/) || rawNote.match(/HĐ:\s*([^|]*)/);
   const extractedContractNo = contractNoMatch ? contractNoMatch[1].trim() : "";
 
   // 2. Trích xuất thông tin xe và giá (phòng trường hợp leadCar bị null)
-  const carNameMatch = rawNote.match(/Xe\s*([^.-]*)/);
+  const carNameMatch = rawNote.match(/Xe:\s*([^.]*)/);
   const extractedCarName = carNameMatch ? carNameMatch[1].trim() : "";
 
   // Tự động điền dữ liệu vào Form khi mở Modal
@@ -192,7 +194,7 @@ export default function ModalApprovalSalesDetail({
             </Descriptions.Item>
             <Descriptions.Item label="Cài app/ mở thẻ tích điểm">
               <Tag color="blue">
-                {Number(leadCar.loyaltyNote || 0).toLocaleString()}đ
+                {Number(leadCar?.loyaltyNote || 0).toLocaleString()}đ
               </Tag>
             </Descriptions.Item>
           </Descriptions>

@@ -2,9 +2,6 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // ✅ Hỗ trợ file tĩnh từ public
-  staticFileGlobPatterns: ["public/**/*"],
-
   // ✅ Nếu cần tăng limit body size cho upload lớn
   onDemandEntries: {
     maxInactiveAge: 60 * 1000, // 60 seconds

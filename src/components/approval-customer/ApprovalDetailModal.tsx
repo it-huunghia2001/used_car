@@ -47,8 +47,8 @@ interface Props {
   selectedActivity: any;
   carModels: any[];
   loading: boolean;
-  onApprove: (updatedData: any) => void;
-  onReject: (reason: string) => void;
+  onApprove: (updatedData: any) => Promise<unknown> | void;
+  onReject: (reason: string) => Promise<unknown> | void;
 }
 
 export default function ModalApprovalDetail({
@@ -154,18 +154,34 @@ export default function ModalApprovalDetail({
         insuranceTNDSDeadline: values.insuranceTNDSDeadline?.toISOString(),
         insuranceVCDeadline: values.insuranceVCDeadline?.toISOString(),
       };
-      onApprove(formattedData);
+      // Chờ kết quả rồi mới tắt trạng thái đang gửi.
+      // Trước đây không chờ -> server báo lỗi (vd: trùng số hợp đồng)
+      // thì nút cứ xoay mãi và không đóng được cửa sổ.
+      await onApprove(formattedData);
     } catch (error) {
+      // lỗi validate form: antd đã tô đỏ trường lỗi
+      console.warn(error);
+    } finally {
       setIsSubmitting(false);
     }
   };
 
-  const handleReject = () => {
+  const handleReject = async () => {
     if (isSubmitting || loading) return;
-    const reason = form.getFieldValue("adminNote");
-    if (!reason) return onReject("");
+    const reason = String(form.getFieldValue("adminNote") || "").trim();
+    if (!reason) {
+      form.setFields([
+        { name: "adminNote", errors: ["Vui lòng nhập lý do từ chối"] },
+      ]);
+      form.scrollToField("adminNote");
+      return;
+    }
     setIsSubmitting(true);
-    onReject(reason);
+    try {
+      await onReject(reason);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const parsedNote = React.useMemo(() => {

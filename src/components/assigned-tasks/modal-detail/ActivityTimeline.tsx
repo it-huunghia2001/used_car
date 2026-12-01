@@ -1,51 +1,46 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React from "react";
-import { Timeline, Tag, Empty, Card, Space } from "antd";
-import { HistoryOutlined } from "@ant-design/icons";
-import dayjs from "dayjs";
+import { Timeline, Tag, Empty } from "antd";
+import dayjs from "@/lib/dayjs";
+import { getLeadStatusHelper } from "@/lib/status-helper";
 
+// Danh sách tương tác (trước đây là một Card lồng trong Card, nền xám đậm)
 export const ActivityTimeline = ({ activities }: any) => {
+  if (!activities?.length)
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Chưa có lịch sử" />;
+
   return (
-    <Card
-      className="rounded-2xl border-slate-200 shadow-sm h-full"
-      title={
-        <Space>
-          <HistoryOutlined />
-          <span className="text-[15px] font-bold uppercase">
-            Nhật ký hoạt động
-          </span>
-        </Space>
-      }
-    >
-      <div className="h-full max-h-[100%] overflow-y-auto pr-2 custom-scrollbar">
-        {activities?.length > 0 ? (
-          <Timeline
-            mode="left"
-            items={activities.map((act: any) => ({
-              content: (
-                <div className="mb-6 bg-slate-300 p-4 rounded-xl border border-slate-100">
-                  <div className="flex justify-between items-start mb-2">
-                    <span className="text-[11px] font-bold text-slate-700">
-                      {dayjs(act.createdAt).format("DD/MM - HH:mm")}
-                    </span>
-                    <Tag className="m-0 border-none bg-white text-indigo-600 text-[10px] font-bold shadow-sm">
-                      {act.user?.fullName?.split(" ").pop()}
-                    </Tag>
-                  </div>
-                  <div className="text-[13px] text-slate-700 font-medium">
-                    {act.note}
-                  </div>
+    <Timeline
+      className="pt-2"
+      items={activities.map((act: any) => {
+        const st = act.status ? getLeadStatusHelper(act.status) : null;
+        return {
+          key: act.id,
+          color: st?.color === "success" ? "green" : "blue",
+          content: (
+            <div className="pb-1">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="text-xs font-semibold text-gray-800">
+                  {act.user?.fullName || "Hệ thống"}
+                </span>
+                {st && (
+                  <Tag color={st.color} className="m-0! text-[10px] leading-4 px-1.5">
+                    {st.label}
+                  </Tag>
+                )}
+              </div>
+              <div className="text-[11px] text-gray-400">
+                {dayjs(act.createdAt).format("HH:mm · DD/MM/YYYY")}
+              </div>
+              {act.note && (
+                <div className="mt-1 rounded-lg bg-gray-50 border border-gray-100 px-2.5 py-1.5 text-[13px] text-gray-700 whitespace-pre-wrap break-words">
+                  {act.note}
                 </div>
-              ),
-            }))}
-          />
-        ) : (
-          <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description="Chưa có lịch sử"
-          />
-        )}
-      </div>
-    </Card>
+              )}
+            </div>
+          ),
+        };
+      })}
+    />
   );
 };

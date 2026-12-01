@@ -29,6 +29,7 @@ import {
   SafetyCertificateOutlined,
   UserOutlined,
 } from "@ant-design/icons";
+import { ModalTitle } from "@/components/workspace/ui";
 import dayjs from "@/lib/dayjs";
 import DocumentViewer from "../DocumentViewerProps";
 import { getDisplayImageUrl } from "@/utils/googleDrive";
@@ -194,14 +195,21 @@ export default function ModalApproveTransaction({
   return (
     <Modal
       title={
-        <Space>
-          <SafetyCertificateOutlined className="text-indigo-600" />
-          <span className="font-bold uppercase">
-            {selectedLead?.type === "BUY"
-              ? "PHÊ DUYỆT BÁN XE"
-              : "HỒ SƠ THU MUA MỚI"}
-          </span>
-        </Space>
+        <ModalTitle
+          tone="green"
+          icon={<SafetyCertificateOutlined />}
+          title={
+            (selectedLead?.customer?.type || selectedLead?.type) === "BUY"
+              ? "Gửi duyệt bán xe"
+              : "Gửi duyệt thu mua"
+          }
+          subtitle={
+            (selectedLead?.customer?.fullName || selectedLead?.fullName || "") +
+            ((selectedLead?.customer?.phone || selectedLead?.phone)
+              ? ` · ${selectedLead?.customer?.phone || selectedLead?.phone}`
+              : "")
+          }
+        />
       }
       open={isOpen}
       onOk={() => form.submit()}

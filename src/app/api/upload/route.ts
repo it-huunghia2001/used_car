@@ -27,23 +27,30 @@ const ALLOWED_MIME_TYPES = [
 ];
 
 // ✅ Sanitize filename - xóa ký tự nguy hiểm, xóa dấu tiếng Việt
-function sanitizeFileName(fileName: string): string {
-  if (!fileName) return `file-${Date.now()}`;
+// Đuôi file lấy theo MIME đã kiểm tra, không tin đuôi do client gửi lên
+// (tránh upload "anh.html" với Content-Type image/jpeg).
+const EXT_BY_MIME: Record<string, string> = {
+  "image/jpeg": ".jpg",
+  "image/png": ".png",
+  "image/webp": ".webp",
+  "image/gif": ".gif",
+  "application/pdf": ".pdf",
+};
 
-  const lastDotIndex = fileName.lastIndexOf(".");
+function sanitizeFileName(fileName: string, fileType: string): string {
+  const ext = EXT_BY_MIME[fileType] || ".bin";
+  const lastDotIndex = (fileName || "").lastIndexOf(".");
   let name =
-    lastDotIndex !== -1 ? fileName.substring(0, lastDotIndex) : fileName;
-  const ext = lastDotIndex !== -1 ? fileName.substring(lastDotIndex) : ".jpg";
+    lastDotIndex > 0 ? fileName.substring(0, lastDotIndex) : fileName || "file";
 
   name = name
     .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[̀-ͯ]/g, "")
     .replace(/[^a-zA-Z0-9\-_]/g, "-")
-    .toLowerCase();
+    .toLowerCase()
+    .substring(0, 50);
 
-  name = name.substring(0, 50);
-
-  return `${Date.now()}-${name}${ext}`;
+  return `${Date.now()}-${name || "file"}${ext}`;
 }
 
 // 2️⃣ ✅ API POST: Tạo Presigned URL để client tự upload lên R2
@@ -63,7 +70,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Validate kích thước file
-    if (fileSize > MAX_FILE_SIZE) {
+    if (typeof fileSize !== "number" || fileSize <= 0 || fileSize > MAX_FILE_SIZE) {
       return NextResponse.json(
         {
           success: false,
@@ -81,7 +88,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const safeFileName = sanitizeFileName(fileName);
+    const safeFileName = sanitizeFileName(fileName, fileType);
 
     // Cấu hình lệnh put đối tượng lên R2
     const command = new PutObjectCommand({
@@ -132,7 +139,7 @@ export async function DELETE(req: NextRequest) {
     // Trích xuất lấy tên file chuẩn (phòng hờ trường hợp client truyền cả URL dài vào)
     const key = fileName.includes("/") ? fileName.split("/").pop() : fileName;
 
-    if (!key) {
+    if (!key || !/^[a-zA-Z0-9._-]+$/.test(key)) {
       return NextResponse.json(
         { success: false, error: "Tên file không hợp lệ" },
         { status: 400 },

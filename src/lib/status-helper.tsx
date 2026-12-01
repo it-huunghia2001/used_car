@@ -58,13 +58,13 @@ export const getLeadStatusHelper = (status: string) => {
       };
     case "LOSE":
       return {
-        label: "LOST",
+        label: "Thất bại",
         color: "error",
         icon: <StopOutlined />,
       };
     case "FROZEN":
       return {
-        label: "đóng băng",
+        label: "Đóng băng",
         color: "#67bed9",
         icon: <SnowflakeIcon />,
       };

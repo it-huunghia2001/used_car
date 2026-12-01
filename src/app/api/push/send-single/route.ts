@@ -6,6 +6,15 @@ export async function POST(req: Request) {
   try {
     const { userId, title, body } = await req.json();
 
+    // Bắt buộc có userId: nếu thiếu, Prisma bỏ qua điều kiện where
+    // và câu truy vấn trả về thiết bị của TẤT CẢ nhân viên.
+    if (typeof userId !== "string" || !userId.trim()) {
+      return NextResponse.json({ error: "Thiếu userId" }, { status: 400 });
+    }
+    if (typeof title !== "string" || !title.trim()) {
+      return NextResponse.json({ error: "Thiếu tiêu đề" }, { status: 400 });
+    }
+
     // 1. Tìm tất cả thiết bị của nhân viên này
     const subs = await db.pushSubscription.findMany({
       where: { userId: userId },

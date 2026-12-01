@@ -26,6 +26,7 @@ import {
   BarcodeOutlined,
   LoadingOutlined,
 } from "@ant-design/icons";
+import { ModalTitle } from "@/components/workspace/ui";
 import { Role } from "@prisma/client";
 import { getInventoryCarsAction } from "@/actions/car-actions"; // Import action
 
@@ -91,12 +92,11 @@ export default function ModalAddSelfLead({
   return (
     <Modal
       title={
-        <Space>
-          <UserAddOutlined className="text-blue-600" />
-          <span className="uppercase font-bold">
-            Thêm khách hàng mới của tôi
-          </span>
-        </Space>
+        <ModalTitle
+          icon={<UserAddOutlined />}
+          title="Thêm khách hàng tự khai thác"
+          subtitle="Khách sẽ được giao cho bạn chăm sóc"
+        />
       }
       open={isOpen}
       onOk={() => form.submit()}
@@ -106,7 +106,7 @@ export default function ModalAddSelfLead({
       }}
       confirmLoading={loading}
       width={700}
-      okText="Tạo khách hàng & Nhận chăm sóc"
+      okText="Tạo khách hàng"
       centered
       destroyOnHidden
     >
