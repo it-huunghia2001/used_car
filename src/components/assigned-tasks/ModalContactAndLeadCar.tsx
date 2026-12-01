@@ -7,16 +7,11 @@ import {
   Form,
   Input,
   DatePicker,
-  Typography,
   ConfigProvider,
   Select,
   Tag,
 } from "antd";
-import {
-  MessageOutlined,
-  BellOutlined,
-  FireOutlined,
-} from "@ant-design/icons";
+import { MessageOutlined, BellOutlined, FireOutlined } from "@ant-design/icons";
 import { ModalTitle } from "@/components/workspace/ui";
 import dayjs from "dayjs";
 // Import locale tiếng Việt để hiển thị Thứ/Tháng thân thiện
@@ -133,13 +128,15 @@ export default function ModalContactAndLeadCar({
             icon={<MessageOutlined />}
             title="Ghi nhận tương tác"
             subtitle={
-              (selectedLead?.customer?.fullName || selectedLead?.fullName || "Khách chưa định danh") +
-              ((selectedLead?.customer?.phone || selectedLead?.phone)
+              (selectedLead?.customer?.fullName ||
+                selectedLead?.fullName ||
+                "Khách chưa định danh") +
+              (selectedLead?.customer?.phone || selectedLead?.phone
                 ? ` · ${selectedLead?.customer?.phone || selectedLead?.phone}`
                 : "")
             }
           />
-      }
+        }
         open={isOpen}
         onOk={handleSubmit}
         onCancel={onClose}
@@ -176,16 +173,28 @@ export default function ModalContactAndLeadCar({
               suffixIcon={<FireOutlined />}
             >
               <Option value="HOT">
-                <Tag color="error" className="font-bold">HOT</Tag>
-                <span className="text-gray-500 text-xs">Sắp chốt, cần ưu tiên</span>
+                <Tag color="error" className="font-bold">
+                  HOT
+                </Tag>
+                <span className="text-gray-500 text-xs">
+                  Sắp chốt, cần ưu tiên
+                </span>
               </Option>
               <Option value="WARM">
-                <Tag color="warning" className="font-bold">WARM</Tag>
-                <span className="text-gray-500 text-xs">Quan tâm, đang cân nhắc</span>
+                <Tag color="warning" className="font-bold">
+                  WARM
+                </Tag>
+                <span className="text-gray-500 text-xs">
+                  Quan tâm, đang cân nhắc
+                </span>
               </Option>
               <Option value="COOL">
-                <Tag color="default" className="font-bold">COOL</Tag>
-                <span className="text-gray-500 text-xs">Chưa có nhu cầu rõ</span>
+                <Tag color="default" className="font-bold">
+                  COOL
+                </Tag>
+                <span className="text-gray-500 text-xs">
+                  Chưa có nhu cầu rõ
+                </span>
               </Option>
             </Select>
           </Form.Item>
