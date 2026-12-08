@@ -12,7 +12,7 @@ import {
   referrerConfirmationEmailTemplate,
   staffAssignmentEmailTemplate,
 } from "@/lib/mail-templates";
-import { sendMail } from "@/lib/mail-service";
+import { sendMail, runInBackground } from "@/lib/mail-service";
 import { LeadStatus, Prisma, TaskStatus, UrgencyType } from "@prisma/client";
 import { getCurrentUser } from "@/lib/session-server";
 import dayjs from "@/lib/dayjs";
@@ -1170,13 +1170,14 @@ export async function getOverdueCustomersAction(params: {
   name?: string;
   staffName?: string;
   type?: string;
+  branchId?: string; // Chỉ có tác dụng với Admin / quản lý toàn hệ thống
 }) {
   const auth = await getCurrentUser();
   if (!auth) throw new Error("Unauthorized");
 
   const sixtyDaysAgo = dayjs().subtract(60, "day").toDate();
 
-  // Phân quyền: Admin / quản lý toàn hệ thống xem tất cả,
+  // Phân quyền: Admin / quản lý toàn hệ thống xem tất cả (có thể lọc chi nhánh),
   // còn lại chỉ xem chi nhánh của mình
   const isAdmin = auth.role === "ADMIN" || !!auth.isGlobalManager;
 
@@ -1185,8 +1186,13 @@ export async function getOverdueCustomersAction(params: {
     status: { notIn: ["DEAL_DONE", "CANCELLED", "LOSE", "FROZEN"] },
   };
 
-  // Nếu không phải Admin, bắt buộc lọc theo branchId của User đang đăng nhập
-  if (!isAdmin) {
+  if (isAdmin) {
+    if (params.branchId && params.branchId !== "ALL") {
+      where.branchId = params.branchId;
+    }
+  } else {
+    // Không có chi nhánh thì không được xem gì (tránh lọc branchId = null)
+    if (!auth.branchId) return [];
     where.branchId = auth.branchId;
   }
 
@@ -1219,9 +1225,17 @@ export async function sendReminderEmailAction(customerIds: string[]) {
   try {
     const auth = await getCurrentUser();
     if (!auth) throw new Error("Bạn cần đăng nhập để thực hiện thao tác này");
+    const isAdmin = auth.role === "ADMIN" || !!auth.isGlobalManager;
+    if (!isAdmin && !auth.branchId) {
+      return { success: false, error: "Tài khoản chưa được gán chi nhánh" };
+    }
     // 1. Lấy thông tin chi tiết khách hàng và người liên quan
+    // (Quản lý chi nhánh chỉ thao tác được trên khách của chi nhánh mình)
     const customers = await db.customer.findMany({
-      where: { id: { in: customerIds } },
+      where: {
+        id: { in: customerIds },
+        ...(isAdmin ? {} : { branchId: auth.branchId }),
+      },
       include: {
         referrer: true,
         assignedTo: true,
@@ -1252,19 +1266,21 @@ export async function sendReminderEmailAction(customerIds: string[]) {
       const subject = `[CẢNH BÁO QUÁ HẠN] Hồ sơ khách hàng: ${cust.fullName.toUpperCase()} (${daysPending} ngày)`;
 
       // 3. Thực hiện gửi mail đồng thời cho cả Nhân viên và Người giới thiệu
-      const recipients = [];
+      const recipients: string[] = [];
       if (cust.assignedTo?.email) recipients.push(cust.assignedTo.email);
       if (cust.referrer?.email) recipients.push(cust.referrer.email);
 
       if (recipients.length > 0) {
-        // Gửi mail (Dùng Promise.all nếu muốn gửi song song cho nhanh)
-        await Promise.all(
-          recipients.map((email) =>
-            sendMail({
-              to: email,
-              subject: subject,
-              html: htmlBody,
-            }),
+        // Gửi mail chạy nền, không bắt người dùng chờ SMTP
+        runInBackground(`mail nhắc quá hạn ${cust.id}`, () =>
+          Promise.all(
+            recipients.map((email) =>
+              sendMail({
+                to: email,
+                subject: subject,
+                html: htmlBody,
+              }),
+            ),
           ),
         );
       }
@@ -1298,20 +1314,34 @@ export async function freezeOverdueCustomersAction(customerIds: string[]) {
   const auth = await getCurrentUser();
   if (!auth) throw new Error("Unauthorized");
 
+  const isAdmin = auth.role === "ADMIN" || !!auth.isGlobalManager;
+  if (!isAdmin && (auth.role !== "MANAGER" || !auth.branchId)) {
+    return { success: false, error: "Bạn không có quyền đóng băng hồ sơ" };
+  }
+
   try {
     // 1. Lấy thông tin chi tiết khách hàng và nhân viên trước khi đóng băng để gửi mail
+    // (Quản lý chi nhánh chỉ đóng băng được khách của chi nhánh mình)
     const customersToFreeze = await db.customer.findMany({
-      where: { id: { in: customerIds } },
+      where: {
+        id: { in: customerIds },
+        ...(isAdmin ? {} : { branchId: auth.branchId }),
+      },
       include: {
         assignedTo: { select: { email: true, fullName: true } },
         carModel: { select: { name: true } },
       },
     });
 
+    const allowedIds = customersToFreeze.map((c) => c.id);
+    if (allowedIds.length === 0) {
+      return { success: false, error: "Không có hồ sơ hợp lệ để đóng băng" };
+    }
+
     await db.$transaction(async (tx) => {
       // 2. Cập nhật trạng thái và bật cờ isLate
       await tx.customer.updateMany({
-        where: { id: { in: customerIds } },
+        where: { id: { in: allowedIds } },
         data: {
           status: "FROZEN",
           isLate: true, // Đánh dấu trễ để cho phép tái sử dụng sau này
@@ -1320,7 +1350,7 @@ export async function freezeOverdueCustomersAction(customerIds: string[]) {
       });
 
       // 3. Tạo lịch sử cho từng khách
-      const logs = customerIds.map((id) => ({
+      const logs = allowedIds.map((id) => ({
         customerId: id,
         createdById: auth.id,
         status: "FROZEN" as const,
@@ -1331,7 +1361,7 @@ export async function freezeOverdueCustomersAction(customerIds: string[]) {
     });
 
     // 4. GỬI EMAIL THÔNG BÁO THU HỒI (Chạy ngầm sau transaction)
-    (async () => {
+    runInBackground("mail thu hồi khách quá hạn", async () => {
       for (const customer of customersToFreeze) {
         if (customer.assignedTo?.email) {
           try {
@@ -1353,7 +1383,7 @@ export async function freezeOverdueCustomersAction(customerIds: string[]) {
           }
         }
       }
-    })();
+    });
 
     revalidatePath("/dashboard/leads");
     revalidatePath("/dashboard/frozen-leads");

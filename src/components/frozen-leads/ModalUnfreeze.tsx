@@ -21,6 +21,7 @@ export default function ModalUnfreeze({
   onFinish,
   selectedCustomer,
   salesStaff,
+  referrerOptions = [],
   loading,
 }: any) {
   const [form] = Form.useForm();
@@ -31,6 +32,8 @@ export default function ModalUnfreeze({
       form.setFieldsValue({
         // Lấy assignedToId từ dữ liệu khách hàng để làm mặc định
         assigneeId: selectedCustomer.assignedToId,
+        // Mặc định giữ người giới thiệu cũ, có thể chọn lại
+        referrerId: selectedCustomer.referrerId,
         note: `Rã băng hồ sơ khách hàng ${selectedCustomer.fullName} - Tiếp tục theo dõi và chăm sóc.`,
       });
     }
@@ -41,7 +44,12 @@ export default function ModalUnfreeze({
       const values = await form.validateFields();
       // Khi onFinish đang chạy (loading = true), Ant Design Modal sẽ tự disable nút OK
       // nhờ vào prop confirmLoading={loading}
-      await onFinish(selectedCustomer.id, values.assigneeId, values.note);
+      await onFinish(
+        selectedCustomer.id,
+        values.assigneeId,
+        values.note,
+        values.referrerId,
+      );
 
       // Chỉ reset form khi thành công
       form.resetFields();
@@ -77,6 +85,12 @@ export default function ModalUnfreeze({
             <Tag icon={<UserOutlined />} color="blue" className="ml-1">
               {selectedCustomer?.assignedTo?.fullName || "Chưa xác định"}
             </Tag>
+            <div className="mt-1">
+              Người giới thiệu hiện tại:{" "}
+              <Tag color="purple" className="ml-1">
+                {selectedCustomer?.referrer?.fullName || "Chưa xác định"}
+              </Tag>
+            </div>
           </div>
         }
         type="info"
@@ -99,6 +113,37 @@ export default function ModalUnfreeze({
               label: `${s.fullName} - ${s.branch?.name || "N/A"}`,
               value: s.id,
             }))}
+          />
+        </Form.Item>
+
+        <Form.Item
+          name="referrerId"
+          label={<Text strong>Người giới thiệu</Text>}
+          extra="Giữ nguyên hoặc chọn lại người giới thiệu cho hồ sơ này"
+          rules={[{ required: true, message: "Vui lòng chọn người giới thiệu" }]}
+        >
+          <Select
+            placeholder="Chọn người giới thiệu..."
+            showSearch
+            optionFilterProp="label"
+            options={[
+              // Đảm bảo người giới thiệu cũ luôn có trong danh sách (kể cả đã nghỉ)
+              ...(selectedCustomer?.referrer &&
+              !referrerOptions.some(
+                (u: any) => u.id === selectedCustomer.referrerId,
+              )
+                ? [
+                    {
+                      label: `${selectedCustomer.referrer.fullName} (hiện tại)`,
+                      value: selectedCustomer.referrerId,
+                    },
+                  ]
+                : []),
+              ...referrerOptions.map((u: any) => ({
+                label: `${u.fullName || u.username} - ${u.branch?.name || "N/A"}`,
+                value: u.id,
+              })),
+            ]}
           />
         </Form.Item>
 

@@ -30,7 +30,8 @@ import {
 } from "@ant-design/icons";
 import { getFrozenLeadsAction } from "@/actions/customer-actions";
 import { unfreezeCustomerAction } from "@/actions/task-actions";
-import { getStaffByBranchAction } from "@/actions/user-actions";
+import { getStaffByBranchAction,
+  getReferrerCandidatesAction } from "@/actions/user-actions";
 import dayjs from "@/lib/dayjs";
 import ModalUnfreeze from "@/components/frozen-leads/ModalUnfreeze";
 import { ColumnsType } from "antd/es/table";
@@ -41,6 +42,15 @@ export default function FrozenLeadsPage() {
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<any[]>([]);
   const [salesStaff, setSalesStaff] = useState<any[]>([]);
+  const [referrerOptions, setReferrerOptions] = useState<any[]>([]);
+  const [unfreezing, setUnfreezing] = useState(false);
+
+  // Danh sách người giới thiệu chỉ cần tải 1 lần
+  useEffect(() => {
+    getReferrerCandidatesAction().then((res) => {
+      if (res.success) setReferrerOptions(res.data);
+    });
+  }, []);
 
   // States cho lọc (Server-side)
   const [searchText, setSearchText] = useState("");
@@ -83,9 +93,16 @@ export default function FrozenLeadsPage() {
     customerId: string,
     assigneeId: string,
     note: string,
+    referrerId?: string,
   ) => {
+    setUnfreezing(true);
     try {
-      const res = await unfreezeCustomerAction(customerId, assigneeId, note);
+      const res = await unfreezeCustomerAction(
+        customerId,
+        assigneeId,
+        note,
+        referrerId,
+      );
       if (res.success) {
         message.success("Đã rã băng và bàn giao thành công!");
         setIsUnfreezeOpen(false);
@@ -95,6 +112,8 @@ export default function FrozenLeadsPage() {
       }
     } catch (e: any) {
       message.error(e.message);
+    } finally {
+      setUnfreezing(false);
     }
   };
 
@@ -370,7 +389,8 @@ export default function FrozenLeadsPage() {
         onClose={() => setIsUnfreezeOpen(false)}
         selectedCustomer={selectedLead}
         salesStaff={salesStaff}
-        loading={loading}
+        referrerOptions={referrerOptions}
+        loading={unfreezing}
         onFinish={handleUnfreeze}
       />
 

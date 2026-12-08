@@ -19,7 +19,7 @@ import {
 } from "@prisma/client";
 import dayjs from "@/lib/dayjs"; // Sử dụng file config ở trên
 import { getCurrentUser } from "@/lib/session-server";
-import { sendMail } from "@/lib/mail-service";
+import { sendMail, runInBackground } from "@/lib/mail-service";
 import {
   contactActivityEmailTemplate,
   dealApprovalRequestEmailTemplate,
@@ -1368,7 +1368,10 @@ export async function updateCustomerStatusAction(
       },
       { timeout: 20000 },
     );
+    // Gửi mail cho người giới thiệu CHẠY NỀN: trước đây `await sendMail`
+    // khiến nhân viên phải chờ SMTP (vài giây, có retry) mới thấy kết quả.
     if (result.success) {
+      runInBackground("mail cập nhật tiến độ", async () => {
       const customerDetail = await db.customer.findUnique({
         where: { id: customerId },
         include: { referrer: true, assignedTo: true },
@@ -1409,6 +1412,7 @@ export async function updateCustomerStatusAction(
           });
         }
       }
+      });
     }
     // 5. Đưa revalidatePath RA NGOÀI Transaction
     revalidatePath("/dashboard/assigned-tasks");
@@ -1612,6 +1616,8 @@ export async function selfCreateCustomerAction(values: any) {
     });
 
     if (result.success) {
+      // Gửi mail chạy nền, không bắt nhân viên chờ SMTP
+      runInBackground("mail khách tự tạo", async () => {
       // Lấy danh sách quản lý chi nhánh để gửi mail
       const branchManagers = await db.user.findMany({
         where: {
@@ -1659,6 +1665,7 @@ export async function selfCreateCustomerAction(values: any) {
           html: emailHtml,
         });
       }
+      });
     }
 
     return result;
@@ -1840,22 +1847,46 @@ export async function unfreezeCustomerAction(
   customerId: string,
   assigneeId: string,
   note: string,
+  referrerId?: string | null,
 ) {
   const auth = await getCurrentUser();
   if (!auth) throw new Error("Unauthorized");
+
+  const isGlobal = auth.role === "ADMIN" || !!auth.isGlobalManager;
+  if (!isGlobal && auth.role !== "MANAGER") {
+    return { success: false, error: "Bạn không có quyền rã băng khách hàng." };
+  }
 
   try {
     const result = await db.$transaction(async (tx) => {
       // 1. Lấy thông tin khách hàng và chi tiết nhân viên mới
       const currentCustomer = await tx.customer.findUnique({
         where: { id: customerId },
-        include: { branch: true },
+        include: {
+          branch: true,
+          referrer: { select: { id: true, fullName: true } },
+        },
       });
 
       if (!currentCustomer || currentCustomer.status !== "FROZEN") {
         throw new Error(
           "Hồ sơ này đã được rã băng hoặc không còn ở trạng thái đóng băng.",
         );
+      }
+
+      // Quản lý chi nhánh chỉ được rã băng khách của chi nhánh mình
+      if (!isGlobal && currentCustomer.branchId !== auth.branchId) {
+        throw new Error("Khách hàng không thuộc chi nhánh của bạn.");
+      }
+
+      // Đổi người giới thiệu (nếu có chọn và khác người cũ)
+      let newReferrer: { id: string; fullName: string | null } | null = null;
+      if (referrerId && referrerId !== currentCustomer.referrerId) {
+        newReferrer = await tx.user.findFirst({
+          where: { id: referrerId, active: true },
+          select: { id: true, fullName: true },
+        });
+        if (!newReferrer) throw new Error("Không tìm thấy người giới thiệu.");
       }
 
       const assignee = await tx.user.findUnique({
@@ -1874,6 +1905,7 @@ export async function unfreezeCustomerAction(
           status: "FOLLOW_UP",
           assignedToId: assigneeId,
           assignedAt: now,
+          ...(newReferrer ? { referrerId: newReferrer.id } : {}),
         },
       });
 
@@ -1901,7 +1933,11 @@ export async function unfreezeCustomerAction(
         data: {
           customerId: customerId,
           status: "FOLLOW_UP",
-          note: `[RÃ BĂNG] - Quản lý ${auth.fullName} đã rã băng và giao cho nhân viên tiếp quản. Ghi chú: ${note}`,
+          note: `[RÃ BĂNG] - Quản lý ${auth.fullName} đã rã băng và giao cho nhân viên tiếp quản.${
+            newReferrer
+              ? ` Đổi người giới thiệu: ${currentCustomer.referrer?.fullName || "N/A"} → ${newReferrer.fullName}.`
+              : ""
+          } Ghi chú: ${note}`,
           createdById: auth.id,
         },
       });
@@ -1918,7 +1954,7 @@ export async function unfreezeCustomerAction(
 
     // 6. GỬI MAIL THÔNG BÁO CHO NHÂN VIÊN ĐƯỢC CHỌN (Background)
     if (result.assignee.email) {
-      (async () => {
+      runInBackground("mail rã băng", async () => {
         try {
           await sendMail({
             to: result.assignee.email,
@@ -1935,7 +1971,7 @@ export async function unfreezeCustomerAction(
         } catch (mailErr) {
           console.error("Lỗi gửi mail rã băng:", mailErr);
         }
-      })();
+      });
     }
 
     revalidatePath("/dashboard/frozen-leads");

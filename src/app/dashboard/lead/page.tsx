@@ -154,7 +154,8 @@ export default function LeadsPage() {
     try {
       const [res, overdue] = await Promise.all([
         getLeadsAction(filters),
-        getOverdueCustomersAction({}),
+        // Số quá hạn theo đúng chi nhánh đang lọc (server tự khóa chi nhánh nếu không phải admin)
+        getOverdueCustomersAction({ branchId: filters.branch }),
       ]);
       setData(res.data || []);
       setTotal(res.total || 0);
@@ -631,6 +632,10 @@ export default function LeadsPage() {
         open={isOverdueModalOpen}
         onClose={() => setIsOverdueModalOpen(false)}
         onViewDetail={(lead: any) => setSelectedLead(lead)}
+        isGlobal={isGlobal}
+        branches={branches}
+        branchName={ctx?.branchName}
+        defaultBranch={filters.branch}
       />
     </div>
   );

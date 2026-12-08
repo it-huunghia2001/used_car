@@ -451,3 +451,34 @@ export async function changePasswordAction(data: any) {
     return { success: false, error: error.message };
   }
 }
+
+/**
+ * Danh sách người có thể làm NGƯỜI GIỚI THIỆU (dùng khi rã băng để chọn lại).
+ * Người giới thiệu có thể là bất kỳ nhân viên nào đang hoạt động (kể cả khác chi nhánh).
+ */
+export async function getReferrerCandidatesAction() {
+  const auth = await getCurrentUser();
+  if (!auth) return { success: false, error: "Phiên đăng nhập hết hạn", data: [] };
+
+  const canManage =
+    auth.role === "ADMIN" || auth.role === "MANAGER" || !!auth.isGlobalManager;
+  if (!canManage) return { success: false, error: "Không có quyền", data: [] };
+
+  try {
+    const users = await db.user.findMany({
+      where: { active: true },
+      select: {
+        id: true,
+        fullName: true,
+        username: true,
+        role: true,
+        branch: { select: { name: true } },
+      },
+      orderBy: { fullName: "asc" },
+    });
+    return { success: true, data: users };
+  } catch (error: any) {
+    console.error("Lỗi lấy danh sách người giới thiệu:", error);
+    return { success: false, error: error.message, data: [] };
+  }
+}

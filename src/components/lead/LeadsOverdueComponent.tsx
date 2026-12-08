@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   Table,
   Button,
@@ -38,6 +38,10 @@ export default function LeadsOverdueModal({
   open,
   onClose,
   onViewDetail,
+  isGlobal = false,
+  branches = [],
+  branchName,
+  defaultBranch = "ALL",
 }: any) {
   const [loading, setLoading] = useState(false);
   const [customers, setCustomers] = useState<any[]>([]);
@@ -48,17 +52,29 @@ export default function LeadsOverdueModal({
     name: "",
     staffName: "",
     type: undefined,
+    branchId: defaultBranch as string,
   });
 
+  // Mở modal thì lấy theo chi nhánh đang lọc ở trang danh sách
+  useEffect(() => {
+    if (open)
+      setFilters((f) =>
+        f.branchId === defaultBranch ? f : { ...f, branchId: defaultBranch },
+      );
+  }, [open, defaultBranch]);
+
+  // Bỏ qua kết quả của request cũ nếu bộ lọc đã đổi trong lúc chờ
+  const reqId = useRef(0);
   const loadData = useCallback(async () => {
+    const id = ++reqId.current;
     setLoading(true);
     try {
       const data = await getOverdueCustomersAction(filters);
-      setCustomers(data);
+      if (id === reqId.current) setCustomers(data);
     } catch (error) {
-      message.error("Lỗi tải dữ liệu");
+      if (id === reqId.current) message.error("Lỗi tải dữ liệu");
     } finally {
-      setLoading(false);
+      if (id === reqId.current) setLoading(false);
     }
   }, [filters]);
 
@@ -69,7 +85,8 @@ export default function LeadsOverdueModal({
   const handleSendMail = async (ids: string[]) => {
     setLoading(true);
     const res = await sendReminderEmailAction(ids);
-    if (res.success) message.success("Đã gửi email nhắc nhở thành công");
+    if (res.success) message.success("Đã gửi email nhắc nhở (đang xử lý nền)");
+    else message.error(res.error || "Không thể gửi email");
     setLoading(false);
   };
 
@@ -86,6 +103,8 @@ export default function LeadsOverdueModal({
           message.success("Đã thực hiện đóng băng");
           loadData();
           setSelectedRowKeys([]);
+        } else {
+          message.error((res as any).error || "Không thể đóng băng");
         }
       },
     });
@@ -197,7 +216,17 @@ export default function LeadsOverdueModal({
               Hồ sơ quá hạn tích tụ
             </Title>
             <Text type="secondary">
-              Cảnh báo khách hàng chưa chốt sau 60 ngày
+              Cảnh báo khách hàng chưa chốt sau 60 ngày ·{" "}
+              {isGlobal ? (
+                filters.branchId === "ALL" ? (
+                  "Toàn hệ thống"
+                ) : (
+                  branches.find((b: any) => b.id === filters.branchId)?.name
+                )
+              ) : (
+                <>Chi nhánh {branchName || "của bạn"}</>
+              )}{" "}
+              · {customers.length} hồ sơ
             </Text>
           </div>
         </div>
@@ -225,6 +254,19 @@ export default function LeadsOverdueModal({
               setFilters({ ...filters, staffName: e.target.value })
             }
           />
+          {isGlobal && (
+            <Select
+              value={filters.branchId}
+              onChange={(v) => setFilters({ ...filters, branchId: v })}
+              options={[
+                { value: "ALL", label: "Tất cả chi nhánh" },
+                ...branches.map((b: any) => ({ value: b.id, label: b.name })),
+              ]}
+              className="w-52"
+              showSearch
+              optionFilterProp="label"
+            />
+          )}
           <Select
             placeholder="Loại khách hàng"
             className="w-40"

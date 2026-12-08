@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import nodemailer from "nodemailer";
+import { after } from "next/server";
 
 export async function sendMail({
   to,
@@ -54,4 +55,20 @@ export async function sendMail({
 
   console.error("❌ Thất bại cuối cùng:", lastError);
   throw lastError;
+}
+
+/**
+ * Chạy tác vụ (gửi mail, ...) SAU KHI đã trả response cho client.
+ * Dùng `after()` của Next.js để serverless không cắt ngang tác vụ,
+ * nhưng người dùng không phải chờ SMTP (có thể mất vài giây + retry 3s).
+ */
+export function runInBackground(label: string, task: () => Promise<unknown>) {
+  const safe = () =>
+    task().catch((err) => console.error(`❌ [background] ${label}:`, err));
+  try {
+    after(safe);
+  } catch {
+    // Ngoài request scope (script, cron): chạy trực tiếp không chờ
+    void safe();
+  }
 }
