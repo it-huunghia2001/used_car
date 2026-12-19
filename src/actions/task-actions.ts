@@ -19,6 +19,11 @@ import {
 } from "@prisma/client";
 import dayjs from "@/lib/dayjs"; // Sử dụng file config ở trên
 import { getCurrentUser } from "@/lib/session-server";
+import {
+  isTeamManager,
+  teamStaffWhere,
+  type WorkModule,
+} from "@/lib/team-scope";
 import { sendMail, runInBackground } from "@/lib/mail-service";
 import {
   contactActivityEmailTemplate,
@@ -38,6 +43,18 @@ const serializePrisma = (data: any) => {
   return JSON.parse(JSON.stringify(data));
 };
 
+/** --- PHẠM VI QUẢN LÝ --- */
+/** Danh sách nhân viên quản lý được xem theo nghiệp vụ (dùng cho bộ lọc) */
+export async function getMyTeamStaffAction(module?: WorkModule) {
+  const user = await getCurrentUser();
+  if (!user || !isTeamManager(user)) return [];
+  return db.user.findMany({
+    where: { active: true, ...teamStaffWhere(user, module) },
+    select: { id: true, fullName: true, username: true },
+    orderBy: { fullName: "asc" },
+  });
+}
+
 /** --- QUERIES --- */
 export async function getActiveReasonsAction(type: LeadStatus) {
   const auth = await getCurrentUser();
@@ -51,16 +68,47 @@ export async function getActiveReasonsAction(type: LeadStatus) {
   return serializePrisma(reasons);
 }
 
-export async function getMyTasksAction(filters?: any) {
+export type TaskView = "ALL" | "TODAY" | "OVERDUE";
+
+export type PagedTasks = {
+  items: any[];
+  total: number;
+  counts: Record<TaskView, number>;
+};
+
+const EMPTY_TASKS: PagedTasks = {
+  items: [],
+  total: 0,
+  counts: { ALL: 0, TODAY: 0, OVERDUE: 0 },
+};
+
+/**
+ * Nhiệm vụ đang chờ xử lý, PHÂN TRANG phía server.
+ * - Bước 1: truy vấn gọn (vài cột) để đếm Tất cả / Hôm nay / Quá hạn và xác định
+ *   đúng thứ tự + trang cần lấy (quá hạn phải so người giới thiệu với người phụ trách,
+ *   Prisma không so sánh 2 cột được nên xử lý ở bước này).
+ * - Bước 2: chỉ tải đầy đủ dữ liệu cho các nhiệm vụ thuộc trang hiện tại.
+ */
+export async function getMyTasksAction(filters?: any): Promise<PagedTasks> {
   try {
     const user = await getCurrentUser();
-    if (!user?.id) return [];
+    if (!user?.id) return EMPTY_TASKS;
 
     const now = dayjs().tz("Asia/Ho_Chi_Minh");
-    let taskTypeFilter: any = undefined;
+    const page = Math.max(1, Number(filters?.page) || 1);
+    const pageSize = Math.min(100, Math.max(1, Number(filters?.pageSize) || 10));
+    const view: TaskView = ["TODAY", "OVERDUE"].includes(filters?.view)
+      ? filters.view
+      : "ALL";
 
-    // Phân loại nghiệp vụ dựa trên Role
-    if (user.role === Role.SALES_STAFF) {
+    let taskTypeFilter: any = undefined;
+    const manager = isTeamManager(user) && !!filters?.module;
+
+    // Phân loại nghiệp vụ dựa trên Role (quản lý: theo trang đang mở)
+    if (manager) {
+      taskTypeFilter =
+        filters.module === "SALES" ? TaskType.SALES : TaskType.PURCHASE;
+    } else if (user.role === Role.SALES_STAFF) {
       taskTypeFilter = TaskType.SALES;
     } else if (user.role === Role.PURCHASE_STAFF) {
       taskTypeFilter = TaskType.PURCHASE;
@@ -68,7 +116,9 @@ export async function getMyTasksAction(filters?: any) {
 
     // 1. Xây dựng điều kiện lọc (WHERE clause)
     const whereCondition: any = {
-      assigneeId: user.id,
+      ...(manager
+        ? { assignee: teamStaffWhere(user, filters.module, filters.staffId) }
+        : { assigneeId: user.id }),
       status: "PENDING", // Chỉ lấy các nhiệm vụ đang chờ xử lý
       ...(taskTypeFilter && { type: taskTypeFilter }),
     };
@@ -97,9 +147,7 @@ export async function getMyTasksAction(filters?: any) {
 
       if (filters.carModelName) {
         whereCondition.customer.carModel = {
-          name: {
-            contains: filters.carModelName,
-          },
+          name: { contains: filters.carModelName },
         };
       }
 
@@ -125,80 +173,106 @@ export async function getMyTasksAction(filters?: any) {
       }
     }
 
-    // 2. Thực thi truy vấn Database
-    const [config, tasks] = await Promise.all([
+    // 2. Truy vấn gọn để đếm & xác định trang
+    const [config, slim] = await Promise.all([
       db.leadSetting.findFirst(),
       db.task.findMany({
         where: whereCondition,
-        include: {
-          customer: {
-            include: {
-              carModel: { select: { id: true, name: true } },
-              referrer: { select: { fullName: true } },
-              leadCar: true,
-              activities: {
-                include: {
-                  user: { select: { fullName: true } },
-                },
-                orderBy: { createdAt: "desc" },
-              },
-              inspectorRef: { select: { fullName: true } },
-              notSeenReasonRef: { select: { name: true } },
-              sellReason: { select: { name: true } },
-            },
-          },
+        select: {
+          id: true,
+          scheduledAt: true,
+          assigneeId: true,
+          customer: { select: { referrerId: true } },
         },
         orderBy: { scheduledAt: "asc" }, // Sắp xếp theo lịch hẹn gần nhất
       }),
     ]);
 
     const maxLate = config?.maxLateMinutes || 30;
+    const isOverdueAt = (scheduledAt: Date) =>
+      now.isAfter(dayjs(scheduledAt).tz("Asia/Ho_Chi_Minh").add(maxLate, "minute"));
+    // Tự giới thiệu (người giới thiệu = người phụ trách) thì không tính trễ
+    const isSelfReferral = (t: (typeof slim)[number]) =>
+      !!t.customer?.referrerId && t.customer.referrerId === t.assigneeId;
 
-    // 3. Xử lý hậu kỳ (Mapping dữ liệu)
-    const processedTasks = tasks.map((task) => {
-      const customer = task.customer;
-      const scheduledAtVN = dayjs(task.scheduledAt).tz("Asia/Ho_Chi_Minh");
-      const deadline = scheduledAtVN.add(maxLate, "minute");
+    const todayIds: string[] = [];
+    const overdueIds: string[] = [];
+    for (const t of slim) {
+      if (dayjs(t.scheduledAt).tz("Asia/Ho_Chi_Minh").isSame(now, "day"))
+        todayIds.push(t.id);
+      if (!isSelfReferral(t) && isOverdueAt(t.scheduledAt)) overdueIds.push(t.id);
+    }
 
-      // Tính toán trạng thái trễ hạn
-      const isOverdue = now.isAfter(deadline);
-      const minutesOverdue = isOverdue ? now.diff(deadline, "minute") : 0;
+    const viewIds =
+      view === "TODAY"
+        ? todayIds
+        : view === "OVERDUE"
+          ? overdueIds
+          : slim.map((t) => t.id);
+    const pageIds = viewIds.slice((page - 1) * pageSize, page * pageSize);
 
-      // Ép kiểu Decimal sang Number để tránh lỗi JSON/Client
-      const rawLeadCar = customer?.leadCar;
-      const formattedLeadCar = rawLeadCar
-        ? {
-            ...rawLeadCar,
-            tSurePrice: rawLeadCar.tSurePrice
-              ? Number(rawLeadCar.tSurePrice)
-              : null,
-            expectedPrice: rawLeadCar.expectedPrice
-              ? Number(rawLeadCar.expectedPrice)
-              : null,
-            finalPrice: rawLeadCar.finalPrice
-              ? Number(rawLeadCar.finalPrice)
-              : null,
-          }
-        : null;
+    // 3. Chỉ tải đầy đủ dữ liệu cho trang hiện tại
+    // (lịch sử hoạt động do modal chi tiết tự tải, không kèm ở danh sách)
+    const rows = pageIds.length
+      ? await db.task.findMany({
+          where: { id: { in: pageIds } },
+          include: {
+            assignee: { select: { id: true, fullName: true } },
+            customer: {
+              include: {
+                carModel: { select: { id: true, name: true } },
+                referrer: { select: { fullName: true } },
+                leadCar: true,
+                inspectorRef: { select: { fullName: true } },
+                notSeenReasonRef: { select: { name: true } },
+                sellReason: { select: { name: true } },
+              },
+            },
+          },
+        })
+      : [];
+    const byId = new Map(rows.map((r) => [r.id, r]));
 
-      // Chuyển sang Plain Object an toàn
-      const plainTask = JSON.parse(JSON.stringify(task));
+    // 4. Xử lý hậu kỳ (giữ đúng thứ tự trang)
+    const items = pageIds
+      .map((id) => byId.get(id))
+      .filter(Boolean)
+      .map((task: any) => {
+        const scheduledAtVN = dayjs(task.scheduledAt).tz("Asia/Ho_Chi_Minh");
+        const deadline = scheduledAtVN.add(maxLate, "minute");
+        const isOverdue = now.isAfter(deadline);
+        const minutesOverdue = isOverdue ? now.diff(deadline, "minute") : 0;
 
-      return {
-        ...plainTask,
-        isOverdue,
-        minutesOverdue,
-        customer: {
-          ...plainTask.customer,
-          leadCar: formattedLeadCar,
-        },
-      };
+        // Ép kiểu Decimal sang Number để tránh lỗi JSON/Client
+        const rawLeadCar = task.customer?.leadCar;
+        const formattedLeadCar = rawLeadCar
+          ? {
+              ...rawLeadCar,
+              tSurePrice: rawLeadCar.tSurePrice ? Number(rawLeadCar.tSurePrice) : null,
+              expectedPrice: rawLeadCar.expectedPrice
+                ? Number(rawLeadCar.expectedPrice)
+                : null,
+              finalPrice: rawLeadCar.finalPrice ? Number(rawLeadCar.finalPrice) : null,
+            }
+          : null;
+
+        const plainTask = JSON.parse(JSON.stringify(task));
+        return {
+          ...plainTask,
+          isOverdue,
+          minutesOverdue,
+          customer: { ...plainTask.customer, leadCar: formattedLeadCar },
+        };
+      });
+
+    return serializePrisma({
+      items,
+      total: viewIds.length,
+      counts: { ALL: slim.length, TODAY: todayIds.length, OVERDUE: overdueIds.length },
     });
-
-    return serializePrisma(processedTasks);
   } catch (error) {
     console.error("Error in getMyTasksAction:", error);
-    return [];
+    return EMPTY_TASKS;
   }
 }
 /** --- MUTATIONS --- */
@@ -255,8 +329,10 @@ export async function requestPurchaseApproval(leadId: string, values: any) {
           throw new Error("Hồ sơ này đã được gửi duyệt trước đó");
         }
 
-        // Xác định nếu nhân viên hiện tại tự giới thiệu khách này
-        const isSelfReferral = customer.referrerId === auth.id;
+        // Xác định nếu nhân viên phụ trách tự giới thiệu khách này
+        // (quản lý thao tác thay thì vẫn xét theo nhân viên phụ trách)
+        const isSelfReferral =
+          customer.referrerId === (customer.assignedToId ?? auth.id);
 
         // 3. XỬ LÝ ĐÓNG TẤT CẢ CÁC TASK ĐANG MỞ
         // Tìm tất cả task PENDING của khách hàng này
@@ -838,8 +914,9 @@ export async function requestSaleApproval(
         if (car.status === "SOLD")
           throw new Error("Xe này đã được bán cho khách hàng khác.");
 
-        // Kiểm tra xem nhân viên hiện tại có phải người giới thiệu khách này không
-        const isSelfReferral = customer.referrerId === auth.id;
+        // Kiểm tra xem nhân viên phụ trách có phải người giới thiệu khách này không
+        const isSelfReferral =
+          customer.referrerId === (customer.assignedToId ?? auth.id);
 
         // 2. Xử lý Task chỉ định (Task trực tiếp dẫn đến việc chốt sale)
         if (taskId && taskId !== "none") {
@@ -1075,9 +1152,10 @@ export async function requestLoseApproval(
         const now = new Date();
 
         // Kiểm tra Task trễ hạn trước khi đóng
+        const ownerId = customer.assignedToId ?? auth.id;
         const lateTask = await tx.task.findFirst({
           where: {
-            assigneeId: auth.id,
+            assigneeId: ownerId,
             customerId: customerId,
             status: "PENDING",
             deadlineAt: { lt: now },
@@ -1093,7 +1171,7 @@ export async function requestLoseApproval(
         // A. Đóng tất cả task đang mở của hồ sơ này
         await tx.task.updateMany({
           where: {
-            assigneeId: auth.id,
+            assigneeId: ownerId,
             customerId: customerId,
             status: "PENDING",
           },
@@ -1340,7 +1418,8 @@ export async function updateCustomerStatusAction(
                   .add(maxLateMinutes, "minute")
                   .toDate(),
                 type: taskType,
-                assigneeId: user.id,
+                // Quản lý thao tác thay: lịch hẹn vẫn giao cho nhân viên phụ trách
+                assigneeId: customer.assignedToId ?? user.id,
                 customerId: customerId,
                 status: "PENDING",
               },
@@ -2184,19 +2263,40 @@ export async function approveDealAction(
   }
 }
 // actions/task-actions.ts
-export async function getMaintenanceTasksAction() {
+/** Lịch nhắc bảo dưỡng, PHÂN TRANG phía server */
+export async function getMaintenanceTasksAction(filters?: {
+  module?: WorkModule;
+  staffId?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<{ items: any[]; total: number }> {
   const auth = await getCurrentUser();
-  if (!auth) return { success: false, error: "Unauthorized" };
-  return await db.task.findMany({
-    where: {
-      assigneeId: auth.id,
+  if (!auth) return { items: [], total: 0 };
+  const manager = isTeamManager(auth) && !!filters?.module;
+  const page = Math.max(1, Number(filters?.page) || 1);
+  const pageSize = Math.min(100, Math.max(1, Number(filters?.pageSize) || 5));
+  const where: any = {
+      ...(manager
+        ? { assignee: teamStaffWhere(auth, filters!.module!, filters?.staffId) }
+        : { assigneeId: auth.id }),
       status: "PENDING",
       type: "MAINTENANCE",
       title: { contains: "BẢO DƯỠNG" }, // Lọc theo từ khóa chúng ta đã set lúc Approve
-    },
-    include: { customer: true },
-    orderBy: { deadlineAt: "asc" },
-  });
+  };
+  const [items, total] = await Promise.all([
+    db.task.findMany({
+      where,
+      include: {
+        customer: true,
+        assignee: { select: { id: true, fullName: true } },
+      },
+      orderBy: { deadlineAt: "asc" },
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    }),
+    db.task.count({ where }),
+  ]);
+  return serializePrisma({ items, total });
 }
 
 export async function completeMaintenanceTaskAction(taskId: string) {
@@ -2223,9 +2323,13 @@ export async function completeMaintenanceTaskAction(taskId: string) {
   return { success: true };
 }
 
-export async function getCustomerUrgencyStatsAction() {
+export async function getCustomerUrgencyStatsAction(filters?: {
+  module?: WorkModule;
+  staffId?: string;
+}) {
   const user = await getCurrentUser();
   if (!user) throw new Error("Unauthorized");
+  const manager = isTeamManager(user) && !!filters?.module;
 
   // Định nghĩa các trạng thái khách hàng đang hoạt động (giống với list của bạn)
   const activeStatuses: LeadStatus[] = [
@@ -2241,7 +2345,12 @@ export async function getCustomerUrgencyStatsAction() {
   const stats = await db.customer.groupBy({
     by: ["urgencyLevel"],
     where: {
-      assignedToId: user.id,
+      ...(manager
+        ? {
+            type: filters!.module === "SALES" ? "BUY" : "SELL",
+            assignedTo: teamStaffWhere(user, filters!.module!, filters?.staffId),
+          }
+        : { assignedToId: user.id }),
       status: {
         in: activeStatuses,
       },
@@ -2270,12 +2379,23 @@ export async function getCustomerUrgencyStatsAction() {
   return result;
 }
 
-export async function getMyCustomersAction(filters?: any) {
+/** Khách hàng đang chăm sóc, PHÂN TRANG phía server */
+export async function getMyCustomersAction(
+  filters?: any,
+): Promise<{ items: any[]; total: number }> {
   const user = await getCurrentUser();
   if (!user) throw new Error("Unauthorized");
+  const page = Math.max(1, Number(filters?.page) || 1);
+  const pageSize = Math.min(100, Math.max(1, Number(filters?.pageSize) || 10));
 
+  const manager = isTeamManager(user) && !!filters?.module;
   const whereCondition: any = {
-    assignedToId: user.id,
+    ...(manager
+      ? {
+          type: filters.module === "SALES" ? "BUY" : "SELL",
+          assignedTo: teamStaffWhere(user, filters.module, filters.staffId),
+        }
+      : { assignedToId: user.id }),
     status: {
       in: ["NEW", "CONTACTED", "FOLLOW_UP", "INSPECTING", "ASSIGNED"],
     },
@@ -2325,21 +2445,24 @@ export async function getMyCustomersAction(filters?: any) {
     }
   }
 
-  const customers = await db.customer.findMany({
-    where: whereCondition,
-    include: {
-      carModel: { select: { name: true } },
-      leadCar: true,
-      branch: { select: { name: true } },
-      activities: {
-        include: { user: { select: { fullName: true } } },
-        orderBy: { createdAt: "desc" },
+  // Lịch sử hoạt động do modal chi tiết tự tải, không kèm ở danh sách
+  const [customers, total] = await Promise.all([
+    db.customer.findMany({
+      where: whereCondition,
+      include: {
+        carModel: { select: { name: true } },
+        leadCar: true,
+        branch: { select: { name: true } },
+        assignedTo: { select: { id: true, fullName: true } },
       },
-    },
-    orderBy: { createdAt: "desc" },
-  });
+      orderBy: { createdAt: "desc" },
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    }),
+    db.customer.count({ where: whereCondition }),
+  ]);
 
-  return serializePrisma(customers);
+  return serializePrisma({ items: customers, total });
 }
 
 export async function getAllStaffAPPRAISERAction() {

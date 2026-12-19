@@ -17,6 +17,7 @@ import {
   Empty,
   ConfigProvider,
   Tooltip,
+  Select,
 } from "antd";
 import {
   SearchOutlined,
@@ -31,6 +32,7 @@ import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 import "dayjs/locale/vi";
 import { getMyWorkHistoryAction } from "@/actions/history-actions";
+import { getMyTeamStaffAction } from "@/actions/task-actions";
 import ModalDetailCar from "@/components/history/ModalDetailCar";
 
 // Kích hoạt plugin tiếng Việt cho dayjs
@@ -45,36 +47,51 @@ export default function HistoryPage() {
   const [searchText, setSearchText] = useState("");
   const [selectedCar, setSelectedCar] = useState<any>(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
+  // Quản lý: xem giao dịch của nhân viên chi nhánh, lọc theo nhân viên
+  const [isManager, setIsManager] = useState(false);
+  const [staffList, setStaffList] = useState<any[]>([]);
+  const [staffId, setStaffId] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    getMyTeamStaffAction("SALES").then(setStaffList);
+  }, []);
 
   // State cho thống kê đơn giản
-  const [stats, setStats] = useState({
-    total: 0,
-    totalValue: 0,
-  });
+  const [stats, setStats] = useState({ total: 0 });
+
+  // Phân trang phía server: chỉ tải đúng trang đang xem
+  const [pager, setPager] = useState({ page: 1, pageSize: 10 });
+  // Ô tìm kiếm: chờ gõ xong 400ms mới gọi server
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedSearch(searchText.trim());
+      setPager((p) => (p.page === 1 ? p : { ...p, page: 1 }));
+    }, 400);
+    return () => clearTimeout(t);
+  }, [searchText]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await getMyWorkHistoryAction({ search: searchText });
+      const res = await getMyWorkHistoryAction({
+        search: debouncedSearch || undefined,
+        page: pager.page,
+        limit: pager.pageSize,
+        module: "SALES",
+        staffId,
+      });
       if (res.success) {
         setData(res.data);
-
-        // Tính toán thống kê nhanh từ dữ liệu trả về
-        const totalVal = res.data.reduce((acc: number, curr: any) => {
-          return acc + Number(curr.sellingPrice || curr.costPrice || 0);
-        }, 0);
-
-        setStats({
-          total: res.data.length,
-          totalValue: totalVal,
-        });
+        setIsManager(!!res.isManager);
+        setStats({ total: res.total ?? 0 });
       }
     } catch (error) {
       console.error("Failed to load history:", error);
     } finally {
       setLoading(false);
     }
-  }, [searchText]);
+  }, [debouncedSearch, staffId, pager]);
 
   useEffect(() => {
     loadData();
@@ -130,6 +147,19 @@ export default function HistoryPage() {
         </div>
       ),
     },
+    ...(isManager
+      ? [
+          {
+            title: "NHÂN VIÊN",
+            key: "owner",
+            render: (r: any) => (
+              <Text className="text-xs text-slate-600">
+                {r.soldBy?.fullName || "—"}
+              </Text>
+            ),
+          },
+        ]
+      : []),
     {
       title: "THỜI GIAN",
       key: "date",
@@ -186,11 +216,32 @@ export default function HistoryPage() {
                 type="secondary"
                 className="text-xs uppercase font-bold tracking-widest opacity-60"
               >
-                Lưu trữ các giao dịch cá nhân đã hoàn tất
+                {isManager
+                  ? "Giao dịch đã hoàn tất của nhân viên"
+                  : "Lưu trữ các giao dịch cá nhân đã hoàn tất"}
               </Text>
             </div>
           </div>
 
+          <div className="flex flex-col sm:flex-row gap-2 w-full lg:w-auto">
+          {isManager && (
+            <Select
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              placeholder="Tất cả nhân viên"
+              value={staffId}
+              onChange={(v) => {
+                setStaffId(v);
+                setPager((p) => (p.page === 1 ? p : { ...p, page: 1 }));
+              }}
+              options={staffList.map((u) => ({
+                value: u.id,
+                label: u.fullName || u.username,
+              }))}
+              className="h-12! md:w-56"
+            />
+          )}
           <Input
             placeholder="Tìm theo biển số, tên xe, mã kho..."
             prefix={<SearchOutlined className="text-slate-300" />}
@@ -198,6 +249,7 @@ export default function HistoryPage() {
             onChange={(e) => setSearchText(e.target.value)}
             allowClear
           />
+          </div>
         </div>
 
         {/* QUICK STATS - KPI SECTION */}
@@ -245,8 +297,14 @@ export default function HistoryPage() {
               loading={loading}
               rowKey="id"
               pagination={{
-                pageSize: 10,
-                showTotal: (total) => `Tổng cộng ${total} bản ghi`,
+                current: pager.page,
+                pageSize: pager.pageSize,
+                total: stats.total,
+                showSizeChanger: true,
+                pageSizeOptions: [10, 20, 50],
+                showTotal: (total, [from, to]) => `${from}–${to} / ${total} bản ghi`,
+                onChange: (page, pageSize) =>
+                  setPager({ page: pageSize !== pager.pageSize ? 1 : page, pageSize }),
                 className: "px-6",
               }}
               locale={{

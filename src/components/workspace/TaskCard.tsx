@@ -96,6 +96,8 @@ interface TaskCardProps {
   isTask?: boolean;
   now: dayjs.Dayjs;
   currentUserId?: string;
+  /** Quản lý xem: hiện tên nhân viên phụ trách */
+  showOwner?: boolean;
   onAction: (type: TaskAction, record: any) => void;
 }
 
@@ -104,12 +106,18 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   isTask,
   now,
   currentUserId,
+  showOwner,
   onAction,
 }) => {
   const customer = isTask ? item.customer : item;
+  // Tự giới thiệu = người giới thiệu cũng là nhân viên phụ trách
+  const ownerId = customer?.assignedToId || currentUserId;
   const isSelf =
     !!customer?.isSelfCreated ||
-    (!!currentUserId && customer?.referrerId === currentUserId);
+    (!!ownerId && customer?.referrerId === ownerId);
+  const ownerName = showOwner
+    ? (isTask ? item.assignee?.fullName : customer?.assignedTo?.fullName) || "—"
+    : null;
   // Dùng trạng thái trễ do server tính theo cấu hình (không tự cộng cứng 30 phút)
   const overdue = isTask && !isSelf && !!item.isOverdue;
   const type = TYPE_LABEL[customer?.type];
@@ -145,6 +153,15 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                 <>
                   <span className="text-gray-300">•</span>
                   <span>{status.label}</span>
+                </>
+              )}
+              {ownerName && (
+                <>
+                  <span className="text-gray-300">•</span>
+                  <span className="truncate">
+                    <UserOutlined className="mr-0.5" />
+                    {ownerName}
+                  </span>
                 </>
               )}
             </div>
@@ -218,6 +235,11 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             {status && (
               <Tag color={status.color} className="m-0! text-[11px]">
                 {status.label}
+              </Tag>
+            )}
+            {ownerName && (
+              <Tag icon={<UserOutlined />} className="m-0! text-[11px]">
+                {ownerName}
               </Tag>
             )}
           </div>

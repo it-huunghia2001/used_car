@@ -1,7 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, Suspense } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   Table,
   Tag,
@@ -17,6 +18,7 @@ import {
   Row,
   Col,
   Tooltip,
+  Select,
 } from "antd";
 import {
   SearchOutlined,
@@ -31,11 +33,33 @@ import {
   getCustomerList,
   GetCustomersParams,
 } from "@/actions/customer-actions";
+import { getMyTeamStaffAction } from "@/actions/task-actions";
+import { isWorkModule } from "@/lib/team-scope";
 
 const { TabPane } = Tabs;
 const { Title, Text } = Typography;
 
-export default function CustomerManager() {
+export default function CustomerActionedPage() {
+  return (
+    <Suspense fallback={null}>
+      <CustomerManager />
+    </Suspense>
+  );
+}
+
+function CustomerManager() {
+  // Quản lý mở từ menu Sale / Thu mua: ?module=SALES | PURCHASE
+  const searchParams = useSearchParams();
+  const rawModule = searchParams.get("module");
+  const workModule = isWorkModule(rawModule) ? rawModule : undefined;
+  const [staffList, setStaffList] = useState<any[]>([]);
+  const [staffId, setStaffId] = useState<string | undefined>(undefined);
+  const isManager = staffList.length > 0;
+
+  useEffect(() => {
+    setStaffId(undefined);
+    getMyTeamStaffAction(workModule).then(setStaffList);
+  }, [workModule]);
   // --- STATE QUẢN LÝ DỮ LIỆU ---
   const [data, setData] = useState<CustomerWithRelations[]>([]);
   const [loading, setLoading] = useState(false);
@@ -72,6 +96,8 @@ export default function CustomerManager() {
         carModelId: filters.carModelId,
         page: filters.page,
         pageSize: filters.pageSize,
+        module: workModule,
+        staffId,
       });
 
       if (res.success && res.data) {
@@ -90,7 +116,8 @@ export default function CustomerManager() {
 
   useEffect(() => {
     fetchData();
-  }, [activeTab, filters]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, filters, workModule, staffId]);
 
   // --- ĐỊNH NGHĨA CỘT BẢNG ---
   const columns = [
@@ -230,6 +257,24 @@ export default function CustomerManager() {
                   flexWrap: "wrap",
                 }}
               >
+                {isManager && (
+                  <Select
+                    allowClear
+                    showSearch
+                    optionFilterProp="label"
+                    placeholder="Tất cả nhân viên"
+                    value={staffId}
+                    onChange={(v) => {
+                      setStaffId(v);
+                      setFilters((prev) => ({ ...prev, page: 1 }));
+                    }}
+                    options={staffList.map((u) => ({
+                      value: u.id,
+                      label: u.fullName || u.username,
+                    }))}
+                    style={{ width: 200 }}
+                  />
+                )}
                 <Input
                   placeholder="Tên, SĐT, Biển số..."
                   prefix={<SearchOutlined style={{ color: "#bfbfbf" }} />}

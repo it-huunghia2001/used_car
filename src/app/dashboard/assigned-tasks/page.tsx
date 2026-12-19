@@ -1,8 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
-import { Button, Tabs, message, Skeleton, Empty, Tooltip, Pagination } from "antd";
+import React, { useState, useEffect, useCallback } from "react";
+import { Button, Tabs, message, Skeleton, Empty, Tooltip, Pagination, Select } from "antd";
 import {
   AuditOutlined,
   ReloadOutlined,
@@ -22,6 +22,7 @@ import {
   getNotSeenReasonsAction,
   getSellReasonsAction,
   getAllStaffAPPRAISERAction,
+  getMyTeamStaffAction,
 } from "@/actions/task-actions";
 import { getCarModelsAction } from "@/actions/car-actions";
 import { getMeAction } from "@/actions/user-actions";
@@ -66,11 +67,32 @@ export default function AssignedTasksPage() {
   const [taskFilters, setTaskFilters] = useState<WorkFilters>(EMPTY_FILTERS);
   const [urgency, setUrgency] = useState("ALL");
   const [custFilters, setCustFilters] = useState<WorkFilters>(EMPTY_FILTERS);
-  const [page, setPage] = useState(1);
+
+  // Phân trang phía server: chỉ tải đúng trang đang xem
+  type PageState = { page: number; pageSize: number };
+  const [taskPage, setTaskPage] = useState<PageState>({ page: 1, pageSize: PAGE_SIZE });
+  const [custPage, setCustPage] = useState<PageState>({ page: 1, pageSize: PAGE_SIZE });
+  const [taskTotal, setTaskTotal] = useState(0);
+  const [custTotal, setCustTotal] = useState(0);
+  const [overdueCount, setOverdueCount] = useState(0);
+  const firstPage = (p: PageState) => (p.page === 1 ? p : { ...p, page: 1 });
 
   const [modal, setModal] = useState<ModalKey>(null);
   const [selectedLead, setSelectedLead] = useState<any>(null);
   const close = () => setModal(null);
+
+  // Quản lý: xem khách của nhân viên thu mua trong chi nhánh
+  const isManager = ["MANAGER", "ADMIN"].includes(meta.currentUser?.role);
+  const [staffList, setStaffList] = useState<any[]>([]);
+  const [staffId, setStaffId] = useState<string | undefined>(undefined);
+  const changeStaff = (v?: string) => {
+    setStaffId(v);
+    setTaskPage(firstPage);
+    setCustPage(firstPage);
+  };
+  useEffect(() => {
+    if (isManager) getMyTeamStaffAction("PURCHASE").then(setStaffList);
+  }, [isManager]);
 
   // ---------- Tải dữ liệu ----------
   useEffect(() => {
@@ -103,26 +125,42 @@ export default function AssignedTasksPage() {
   const loadTasks = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await getMyTasksAction({ ...taskFilters, urgencyLevel: urgency });
-      setTasks(data || []);
+      const res = await getMyTasksAction({
+        ...taskFilters,
+        urgencyLevel: urgency,
+        module: "PURCHASE",
+        staffId,
+        page: taskPage.page,
+        pageSize: taskPage.pageSize,
+      });
+      setTasks(res.items);
+      setTaskTotal(res.total);
+      setOverdueCount(res.counts.OVERDUE);
     } catch {
       messageApi.error("Không thể tải danh sách lịch hẹn");
     } finally {
       setLoading(false);
     }
-  }, [taskFilters, urgency, messageApi]);
+  }, [taskFilters, urgency, messageApi, staffId, taskPage]);
 
   const loadCustomers = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await getMyCustomersAction(custFilters);
-      setCustomers(data || []);
+      const res = await getMyCustomersAction({
+        ...custFilters,
+        module: "PURCHASE",
+        staffId,
+        page: custPage.page,
+        pageSize: custPage.pageSize,
+      });
+      setCustomers(res.items);
+      setCustTotal(res.total);
     } catch {
       messageApi.error("Không thể tải danh sách khách hàng");
     } finally {
       setLoading(false);
     }
-  }, [custFilters, messageApi]);
+  }, [custFilters, messageApi, staffId, custPage]);
 
   useEffect(() => {
     if (activeView === "TASKS") loadTasks();
@@ -130,21 +168,8 @@ export default function AssignedTasksPage() {
   useEffect(() => {
     if (activeView === "CUSTOMERS") loadCustomers();
   }, [activeView, loadCustomers]);
-  useEffect(() => setPage(1), [activeView, taskFilters, custFilters, urgency]);
 
   const refreshData = () => (activeView === "TASKS" ? loadTasks() : loadCustomers());
-
-  // ---------- Thống kê ----------
-  const overdueCount = useMemo(
-    () =>
-      tasks.filter(
-        (t) =>
-          t.isOverdue &&
-          !t.customer?.isSelfCreated &&
-          t.customer?.referrerId !== meta.currentUser?.id,
-      ).length,
-    [tasks, meta.currentUser],
-  );
 
   // ---------- Thao tác ----------
   const handleAction = (type: TaskAction, record: any) => {
@@ -186,7 +211,12 @@ export default function AssignedTasksPage() {
   };
 
   // ---------- Danh sách ----------
-  const renderList = (items: any[], isTask: boolean, emptyText: string) => {
+  const renderList = (
+    items: any[],
+    isTask: boolean,
+    emptyText: string,
+    pager: { state: PageState; total: number; onChange: (v: PageState) => void },
+  ) => {
     if (loading && items.length === 0)
       return <Skeleton active paragraph={{ rows: 4 }} className="p-4" />;
     if (items.length === 0)
@@ -195,28 +225,33 @@ export default function AssignedTasksPage() {
           <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyText} />
         </div>
       );
-    const pageItems = items.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+    const { state, total, onChange } = pager;
     return (
       <div className={`space-y-2.5 ${loading ? "opacity-60" : ""}`}>
-        {pageItems.map((it) => (
+        {items.map((it) => (
           <TaskCard
             key={it.id}
             item={it}
             isTask={isTask}
             now={now}
             currentUserId={meta.currentUser?.id}
+            showOwner={isManager}
             onAction={handleAction}
           />
         ))}
-        {items.length > PAGE_SIZE && (
-          <div className="flex justify-end pt-2">
+        {total > PAGE_SIZE && (
+          <div className="flex justify-center md:justify-end pt-2">
             <Pagination
-              current={page}
-              pageSize={PAGE_SIZE}
-              total={items.length}
-              onChange={setPage}
-              showSizeChanger={false}
-              showTotal={(t) => `${t} mục`}
+              current={state.page}
+              pageSize={state.pageSize}
+              total={total}
+              onChange={(page, pageSize) =>
+                onChange({ page: pageSize !== state.pageSize ? 1 : page, pageSize })
+              }
+              showSizeChanger
+              pageSizeOptions={[15, 30, 50]}
+              showTotal={(t, [from, to]) => `${from}–${to} / ${t}`}
+              responsive
             />
           </div>
         )}
@@ -233,18 +268,32 @@ export default function AssignedTasksPage() {
         title="Định giá & Thu mua"
         subtitle={
           <>
-            <b className="text-gray-800">{tasks.length}</b> lịch hẹn cần xử lý
+            <b className="text-gray-800">{taskTotal}</b> lịch hẹn cần xử lý
             {overdueCount > 0 && <span className="text-red-600"> · {overdueCount} quá hạn</span>}
           </>
         }
         actions={
           <>
+            {isManager && (
+              <Select
+                allowClear
+                showSearch
+                optionFilterProp="label"
+                placeholder="Tất cả nhân viên"
+                value={staffId}
+                onChange={changeStaff}
+                options={staffList.map((u) => ({ value: u.id, label: u.fullName || u.username }))}
+                className="w-48!"
+              />
+            )}
             <Tooltip title="Làm mới">
               <Button icon={<ReloadOutlined spin={loading} />} onClick={refreshData} />
             </Tooltip>
-            <Button type="primary" icon={<UserAddOutlined />} onClick={() => setModal("add")}>
-              <span className="hidden sm:inline">Thêm khách</span>
-            </Button>
+            {!isManager && (
+              <Button type="primary" icon={<UserAddOutlined />} onClick={() => setModal("add")}>
+                <span className="hidden sm:inline">Thêm khách</span>
+              </Button>
+            )}
           </>
         }
       />
@@ -259,16 +308,26 @@ export default function AssignedTasksPage() {
               <span>
                 <ScheduleOutlined /> Lịch hẹn
                 <span className="ml-1.5 rounded-full bg-gray-100 px-1.5 text-xs text-gray-600">
-                  {tasks.length}
+                  {taskTotal}
                 </span>
               </span>
             ),
             children: (
               <div className="space-y-3">
-                <FilterBar filters={taskFilters} onApply={setTaskFilters} loading={loading} />
+                <FilterBar
+                  filters={taskFilters}
+                  onApply={(f) => {
+                    setTaskFilters(f);
+                    setTaskPage(firstPage);
+                  }}
+                  loading={loading}
+                />
                 <FilterChips
                   value={urgency}
-                  onChange={setUrgency}
+                  onChange={(v) => {
+                    setUrgency(v);
+                    setTaskPage(firstPage);
+                  }}
                   options={[
                     { value: "ALL", label: "Tất cả mức độ" },
                     { value: "HOT", label: "HOT", tone: "danger" },
@@ -276,7 +335,11 @@ export default function AssignedTasksPage() {
                     { value: "COOL", label: "COOL", tone: "info" },
                   ]}
                 />
-                {renderList(tasks, true, "Không có lịch hẹn nào cần xử lý")}
+                {renderList(tasks, true, "Không có lịch hẹn nào cần xử lý", {
+                  state: taskPage,
+                  total: taskTotal,
+                  onChange: setTaskPage,
+                })}
               </div>
             ),
           },
@@ -284,13 +347,24 @@ export default function AssignedTasksPage() {
             key: "CUSTOMERS",
             label: (
               <span>
-                <TeamOutlined /> Khách hàng của tôi
+                <TeamOutlined /> {isManager ? "Khách hàng nhân viên" : "Khách hàng của tôi"}
               </span>
             ),
             children: (
               <div className="space-y-3">
-                <FilterBar filters={custFilters} onApply={setCustFilters} loading={loading} />
-                {renderList(customers, false, "Không tìm thấy khách hàng phù hợp")}
+                <FilterBar
+                  filters={custFilters}
+                  onApply={(f) => {
+                    setCustFilters(f);
+                    setCustPage(firstPage);
+                  }}
+                  loading={loading}
+                />
+                {renderList(customers, false, "Không tìm thấy khách hàng phù hợp", {
+                  state: custPage,
+                  total: custTotal,
+                  onChange: setCustPage,
+                })}
               </div>
             ),
           },

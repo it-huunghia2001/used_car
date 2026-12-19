@@ -75,6 +75,9 @@ function buildMenu(role: Role, isGobal: boolean, collapsed: boolean) {
   const hrefByKey: Record<string, string> = {};
   const parentByKey: Record<string, string> = {};
   const has = (roles: Role[]) => roles.includes(role);
+  const isManager = role === "MANAGER";
+  // Quản lý & Admin xem khách đã xử lý theo từng nghiệp vụ
+  const byModule = isManager || role === "ADMIN";
 
   const link = (
     key: string,
@@ -82,7 +85,8 @@ function buildMenu(role: Role, isGobal: boolean, collapsed: boolean) {
     label: string,
     icon?: React.ReactNode,
   ): MenuItem => {
-    hrefByKey[key] = href;
+    // Bỏ query (?module=...) khi so khớp mục đang chọn theo URL
+    hrefByKey[key] = href.split("?")[0];
     return { key, icon, label: <Link href={href}>{label}</Link> };
   };
 
@@ -127,7 +131,8 @@ function buildMenu(role: Role, isGobal: boolean, collapsed: boolean) {
         link("ref-new", "/dashboard/referrals/new", "Tạo giới thiệu"),
         link("ref-mine", "/dashboard/my-referrals", "Lịch sử của tôi"),
       ]),
-      has(["ADMIN", "SALES_STAFF"]) &&
+      // MANAGER: xem & xử lý khách hàng của nhân viên chi nhánh mình
+      has(["ADMIN", "SALES_STAFF", "MANAGER"]) &&
         sub("sales-ops", "Nghiệp vụ Sale", <SolutionOutlined />, [
           link(
             "sale-inventory",
@@ -136,13 +141,16 @@ function buildMenu(role: Role, isGobal: boolean, collapsed: boolean) {
           ),
           link(
             "sale-actioned",
-            "/dashboard/customer-actioned",
+            byModule
+              ? "/dashboard/customer-actioned?module=SALES"
+              : "/dashboard/customer-actioned",
             "Khách hàng đã xử lý",
           ),
-          link("sale-contract", "/dashboard/contract", "Hợp đồng bán"),
+          !isManager &&
+            link("sale-contract", "/dashboard/contract", "Hợp đồng bán"),
           link("sale-history", "/dashboard/sales/history", "Lịch sử giao dịch"),
         ]),
-      has(["ADMIN", "PURCHASE_STAFF", "APPRAISER"]) &&
+      has(["ADMIN", "PURCHASE_STAFF", "APPRAISER", "MANAGER"]) &&
         sub("purchase-ops", "Nghiệp vụ Thu mua", <AccountBookOutlined />, [
           link(
             "pur-tasks",
@@ -151,7 +159,9 @@ function buildMenu(role: Role, isGobal: boolean, collapsed: boolean) {
           ),
           link(
             "pur-actioned",
-            "/dashboard/customer-actioned",
+            byModule
+              ? "/dashboard/customer-actioned?module=PURCHASE"
+              : "/dashboard/customer-actioned",
             "Khách hàng đã xử lý",
           ),
           has(["ADMIN", "PURCHASE_STAFF"]) &&

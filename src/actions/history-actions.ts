@@ -3,6 +3,12 @@
 
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/session-server";
+import {
+  isTeamManager,
+  isWorkModule,
+  teamStaffWhere,
+  type WorkModule,
+} from "@/lib/team-scope";
 
 export async function getStaffHistoryAction() {
   const payload = await getCurrentUser();
@@ -40,18 +46,33 @@ export async function getMyWorkHistoryAction(params: {
   search?: string;
   page?: number;
   limit?: number;
+  /** Quản lý: nghiệp vụ đang xem (trang lịch sử bán / thu mua) */
+  module?: WorkModule;
+  /** Quản lý: lọc theo một nhân viên */
+  staffId?: string;
 }) {
   try {
     const user = await getCurrentUser();
     if (!user) throw new Error("Unauthorized");
 
-    const { search, page = 1, limit = 10 } = params;
+    const page = Math.max(1, Number(params.page) || 1);
+    // Giới hạn kích thước trang để tránh tải quá nặng
+    const limit = Math.min(100, Math.max(1, Number(params.limit) || 10));
+    const { search } = params;
     const skip = (page - 1) * limit;
 
     // Tự động xác định điều kiện lọc dựa trên Role của nhân viên
     let whereClause: any = {};
+    const manager = isTeamManager(user) && isWorkModule(params.module);
 
-    if (user.role === "SALES_STAFF") {
+    if (manager) {
+      // Quản lý: giao dịch của nhân viên chi nhánh mình theo nghiệp vụ
+      const staff = teamStaffWhere(user, params.module, params.staffId);
+      whereClause =
+        params.module === "SALES"
+          ? { soldBy: staff, status: "SOLD" }
+          : { purchaser: staff };
+    } else if (user.role === "SALES_STAFF") {
       // Nhân viên Sale: Chỉ lấy những xe mình đã chốt bán thành công
       whereClause = {
         soldById: user.id,
@@ -85,6 +106,10 @@ export async function getMyWorkHistoryAction(params: {
         where: whereClause,
         include: {
           carModel: { select: { name: true, grade: true } },
+          ...(manager && {
+            soldBy: { select: { id: true, fullName: true } },
+            purchaser: { select: { id: true, fullName: true } },
+          }),
         },
         orderBy: { updatedAt: "desc" },
         skip,
@@ -97,6 +122,7 @@ export async function getMyWorkHistoryAction(params: {
       success: true,
       data: JSON.parse(JSON.stringify(data)),
       total,
+      isManager: manager,
     };
   } catch (error: any) {
     console.error("History Error:", error);

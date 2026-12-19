@@ -1712,6 +1712,13 @@ export async function getLeadsWithoutSensitiveActionGSM(params: {
 import utc from "dayjs/plugin/utc";
 import timezone from "dayjs/plugin/timezone";
 import { oneSignalClient } from "@/lib/onesignal";
+import {
+  customerTypeOf,
+  isTeamManager,
+  isWorkModule,
+  teamStaffWhere,
+  type WorkModule,
+} from "@/lib/team-scope";
 import { sendFirebasePush } from "@/lib/push-service";
 import {
   NUMBER_FORMAT,
@@ -1863,6 +1870,10 @@ export type GetCustomersParams = {
   pageSize?: number;
   province?: string;
   carModelId?: string;
+  /** Quản lý: nghiệp vụ đang xem (SALES = khách mua, PURCHASE = khách bán) */
+  module?: WorkModule;
+  /** Quản lý: lọc theo một nhân viên */
+  staffId?: string;
 };
 
 export async function getCustomerList({
@@ -1872,6 +1883,8 @@ export async function getCustomerList({
   pageSize = 10,
   province,
   carModelId,
+  module,
+  staffId,
 }: GetCustomersParams) {
   try {
     const auth = await getCurrentUser();
@@ -1882,16 +1895,30 @@ export async function getCustomerList({
     }
 
     const skip = (page - 1) * pageSize;
-    const isAdmin = auth?.role === "ADMIN" || auth?.role === "MANAGER";
+    const isAdmin = auth?.role === "ADMIN";
+    const isManager = isTeamManager(auth);
     const isGSM = auth?.role === "GSM";
 
     // --- 0. PHẠM VI DỮ LIỆU THEO ROLE (SCOPE) ---
-    // Admin/Manager: xem toàn bộ
+    // Admin: xem toàn bộ
+    // Manager: khách của nhân viên chi nhánh mình (lọc thêm theo nghiệp vụ / nhân viên)
     // GSM: xem toàn bộ khách được phân cho NV trong CÙNG PHÒNG BAN với GSM đó
     // Còn lại (Sale...): chỉ xem khách của chính mình
     let scopeCondition: Prisma.CustomerWhereInput = {};
     if (isAdmin) {
-      scopeCondition = {};
+      // Admin: xem toàn bộ; chỉ thu hẹp khi chọn nghiệp vụ / nhân viên
+      const mod = isWorkModule(module) ? module : undefined;
+      scopeCondition = {
+        ...(staffId ? { assignedToId: staffId } : {}),
+        ...(mod ? { type: customerTypeOf(mod) } : {}),
+      };
+    } else if (isManager) {
+      // Quản lý: khách của nhân viên chi nhánh mình (quản lý toàn hệ thống: mọi chi nhánh)
+      const mod = isWorkModule(module) ? module : undefined;
+      scopeCondition = {
+        assignedTo: teamStaffWhere(auth, mod, staffId),
+        ...(mod ? { type: customerTypeOf(mod) } : {}),
+      };
     } else if (isGSM) {
       if (!auth.departmentId) {
         return {

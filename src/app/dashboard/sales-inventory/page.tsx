@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   Table,
   Button,
@@ -13,6 +13,8 @@ import {
   Tooltip,
   Empty,
   Spin,
+  Select,
+  Pagination,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
@@ -40,6 +42,7 @@ import {
   getMyCustomersAction,
   selfCreateCustomerAction,
   getCustomerUrgencyStatsAction,
+  getMyTeamStaffAction,
 } from "@/actions/task-actions";
 import { getCarModelsAction } from "@/actions/car-actions";
 import { getMeAction } from "@/actions/user-actions";
@@ -91,12 +94,27 @@ export default function SalesTasksPage() {
   const [buyReasons, setBuyReasons] = useState<any[]>([]);
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [stats, setStats] = useState({ HOT: 0, WARM: 0, COOL: 0, UNASSIGNED: 0 });
+  // Quản lý: xem khách của nhân viên bán hàng trong chi nhánh
+  const [staffList, setStaffList] = useState<any[]>([]);
+  const [staffId, setStaffId] = useState<string | undefined>(undefined);
+  const isManager = ["MANAGER", "ADMIN"].includes(currentUser?.role);
 
   // Bộ lọc tách riêng cho từng tab (trước đây dùng chung 1 ô tìm kiếm)
   const [taskFilter, setTaskFilter] = useState("ALL");
   const [taskSearch, setTaskSearch] = useState("");
   const [custUrgency, setCustUrgency] = useState("ALL");
   const [custSearch, setCustSearch] = useState("");
+
+  // Phân trang phía server: chỉ tải đúng trang đang xem
+  const [taskPage, setTaskPage] = useState({ page: 1, pageSize: 10 });
+  const [taskTotal, setTaskTotal] = useState(0);
+  const [taskCounts, setTaskCounts] = useState({ ALL: 0, TODAY: 0, OVERDUE: 0 });
+  const [custPage, setCustPage] = useState({ page: 1, pageSize: 10 });
+  const [custTotal, setCustTotal] = useState(0);
+  const [mtPage, setMtPage] = useState(1);
+  const [mtTotal, setMtTotal] = useState(0);
+  const [mtLoading, setMtLoading] = useState(false);
+  const MT_PAGE_SIZE = 5;
 
   const [modal, setModal] = useState<ModalKey>(null);
   const [selectedLead, setSelectedLead] = useState<any>(null);
@@ -109,100 +127,166 @@ export default function SalesTasksPage() {
   const close = () => setModal(null);
 
   // ---------- Tải dữ liệu ----------
-  const loadInitialData = useCallback(async () => {
+  // Danh mục dùng chung: tải 1 lần
+  useEffect(() => {
+    Promise.all([getAvailableCars(), getCarModelsAction(), getMeAction(), getBuyReasons()])
+      .then(([cars, models, userData, bReasons]: any) => {
+        setInventory(cars || []);
+        setCarModels(models || []);
+        setCurrentUser(userData?.data);
+        setBuyReasons(bReasons || []);
+      })
+      .catch(() => messageApi.error("Lỗi tải dữ liệu hệ thống"));
+  }, [messageApi]);
+
+  useEffect(() => {
+    if (isManager) getMyTeamStaffAction("SALES").then(setStaffList);
+  }, [isManager]);
+
+  const loadTasks = useCallback(async () => {
     setLoading(true);
     try {
-      const [leads, cars, models, maintenance, userData, bReasons, urgency]: any =
-        await Promise.all([
-          getMyTasksAction(),
-          getAvailableCars(),
-          getCarModelsAction(),
-          getMaintenanceTasksAction(),
-          getMeAction(),
-          getBuyReasons(),
-          getCustomerUrgencyStatsAction(),
-        ]);
-      setTasks(leads || []);
-      setInventory(cars || []);
-      setCarModels(models || []);
-      setBuyReasons(bReasons || []);
-      setMaintenanceTasks(maintenance || []);
-      setCurrentUser(userData?.data);
-      if (urgency) setStats(urgency);
+      const res = await getMyTasksAction({
+        module: "SALES",
+        staffId,
+        view: taskFilter,
+        searchText: taskSearch.trim() || undefined,
+        page: taskPage.page,
+        pageSize: taskPage.pageSize,
+      });
+      setTasks(res.items);
+      setTaskTotal(res.total);
+      setTaskCounts(res.counts);
     } catch {
-      messageApi.error("Lỗi tải dữ liệu hệ thống");
+      messageApi.error("Không tải được danh sách nhiệm vụ");
     } finally {
       setLoading(false);
     }
-  }, [messageApi]);
+  }, [messageApi, staffId, taskFilter, taskSearch, taskPage]);
+
+  const loadMaintenance = useCallback(async () => {
+    setMtLoading(true);
+    try {
+      const res = await getMaintenanceTasksAction({
+        module: "SALES",
+        staffId,
+        page: mtPage,
+        pageSize: MT_PAGE_SIZE,
+      });
+      setMaintenanceTasks(res.items);
+      setMtTotal(res.total);
+    } catch {
+      messageApi.error("Không tải được lịch nhắc bảo dưỡng");
+    } finally {
+      setMtLoading(false);
+    }
+  }, [messageApi, staffId, mtPage]);
+
+  const loadStats = useCallback(async () => {
+    try {
+      setStats(await getCustomerUrgencyStatsAction({ module: "SALES", staffId }));
+    } catch {
+      /* thống kê phụ, bỏ qua lỗi */
+    }
+  }, [staffId]);
 
   const loadCustomers = useCallback(async () => {
     setCustomersLoading(true);
     try {
-      const data = await getMyCustomersAction({
-        searchText: custSearch,
+      const res = await getMyCustomersAction({
+        module: "SALES",
+        staffId,
+        searchText: custSearch.trim() || undefined,
         urgencyLevel: custUrgency === "ALL" ? undefined : custUrgency,
+        page: custPage.page,
+        pageSize: custPage.pageSize,
       });
-      setCustomers(data || []);
+      setCustomers(res.items);
+      setCustTotal(res.total);
     } catch {
       messageApi.error("Không tải được danh sách khách hàng");
     } finally {
       setCustomersLoading(false);
     }
-  }, [custSearch, custUrgency, messageApi]);
+  }, [custSearch, custUrgency, messageApi, staffId, custPage]);
 
+  // Ô tìm kiếm: chờ người dùng gõ xong mới gọi server
   useEffect(() => {
-    loadInitialData();
-  }, [loadInitialData]);
-
-  useEffect(() => {
-    const t = setTimeout(loadCustomers, 400);
+    const t = setTimeout(loadTasks, taskSearch ? 400 : 0);
     return () => clearTimeout(t);
-  }, [loadCustomers]);
+  }, [loadTasks, taskSearch]);
+  useEffect(() => {
+    const t = setTimeout(loadCustomers, custSearch ? 400 : 0);
+    return () => clearTimeout(t);
+  }, [loadCustomers, custSearch]);
+  useEffect(() => {
+    loadMaintenance();
+  }, [loadMaintenance]);
+  useEffect(() => {
+    loadStats();
+  }, [loadStats]);
 
-  const refreshAll = () => {
-    loadInitialData();
-    loadCustomers();
+  // Đổi bộ lọc thì quay về trang 1 (đặt cùng lúc để chỉ gọi server 1 lần)
+  const firstPage = (p: { page: number; pageSize: number }) =>
+    p.page === 1 ? p : { ...p, page: 1 };
+  const changeStaff = (v?: string) => {
+    setStaffId(v);
+    setTaskPage(firstPage);
+    setCustPage(firstPage);
+    setMtPage(1);
+  };
+  const changeTaskFilter = (v: string) => {
+    setTaskFilter(v);
+    setTaskPage(firstPage);
+  };
+  const changeTaskSearch = (v: string) => {
+    setTaskSearch(v);
+    setTaskPage(firstPage);
+  };
+  const changeCustUrgency = (v: string) => {
+    setCustUrgency(v);
+    setCustPage(firstPage);
+  };
+  const changeCustSearch = (v: string) => {
+    setCustSearch(v);
+    setCustPage(firstPage);
   };
 
-  // ---------- Lọc nhiệm vụ ----------
+  const refreshAll = () => {
+    loadTasks();
+    loadCustomers();
+    loadMaintenance();
+    loadStats();
+  };
+
+  // Tự giới thiệu = người giới thiệu cũng là nhân viên phụ trách
   const isSelf = useCallback(
-    (customer: any) =>
-      !!customer?.isSelfCreated ||
-      (!!currentUser?.id && customer?.referrerId === currentUser.id),
+    (customer: any) => {
+      const ownerId = customer?.assignedToId || currentUser?.id;
+      return (
+        !!customer?.isSelfCreated ||
+        (!!ownerId && customer?.referrerId === ownerId)
+      );
+    },
     [currentUser],
   );
 
-  const taskCounts = useMemo(() => {
-    const today = dayjs().tz("Asia/Ho_Chi_Minh");
-    let todayCount = 0;
-    let overdue = 0;
-    tasks.forEach((t) => {
-      const d = t.scheduledAt || t.deadlineAt;
-      if (d && dayjs(d).tz("Asia/Ho_Chi_Minh").isSame(today, "day")) todayCount++;
-      if (t.isOverdue && !isSelf(t.customer)) overdue++;
-    });
-    return { ALL: tasks.length, TODAY: todayCount, OVERDUE: overdue };
-  }, [tasks, isSelf]);
-
-  const filteredTasks = useMemo(() => {
-    const q = taskSearch.trim().toLowerCase();
-    const today = dayjs().tz("Asia/Ho_Chi_Minh");
-    return tasks.filter((t) => {
-      if (
-        q &&
-        !t.customer?.fullName?.toLowerCase().includes(q) &&
-        !t.customer?.phone?.includes(q)
-      )
-        return false;
-      if (taskFilter === "OVERDUE") return t.isOverdue && !isSelf(t.customer);
-      if (taskFilter === "TODAY") {
-        const d = t.scheduledAt || t.deadlineAt;
-        return !!d && dayjs(d).tz("Asia/Ho_Chi_Minh").isSame(today, "day");
-      }
-      return true;
-    });
-  }, [tasks, taskSearch, taskFilter, isSelf]);
+  /** Phân trang chuẩn cho bảng (server-side) */
+  const serverPagination = (
+    state: { page: number; pageSize: number },
+    total: number,
+    onChange: (v: { page: number; pageSize: number }) => void,
+  ) => ({
+    current: state.page,
+    pageSize: state.pageSize,
+    total,
+    showSizeChanger: true,
+    pageSizeOptions: [10, 20, 50],
+    showTotal: (t: number, [from, to]: [number, number]) => `${from}–${to} / ${t}`,
+    onChange: (page: number, pageSize: number) =>
+      onChange({ page: pageSize !== state.pageSize ? 1 : page, pageSize }),
+    className: "px-4!",
+  });
 
   // ---------- Thao tác ----------
   const makeCall = (phone?: string) => {
@@ -296,6 +380,18 @@ export default function SalesTasksPage() {
           <span className="text-xs text-gray-300">—</span>
         ),
     },
+    ...(isManager
+      ? [
+          {
+            title: "Nhân viên",
+            key: "owner",
+            width: 160,
+            render: (_: any, t: any) => (
+              <span className="text-xs text-gray-700">{t.assignee?.fullName || "—"}</span>
+            ),
+          },
+        ]
+      : []),
     { title: "", key: "actions", width: 200, render: (_, t) => actionButtons(t) },
   ];
 
@@ -333,6 +429,18 @@ export default function SalesTasksPage() {
           <span className="text-xs text-amber-600">Chưa liên hệ</span>
         ),
     },
+    ...(isManager
+      ? [
+          {
+            title: "Nhân viên",
+            key: "owner",
+            width: 160,
+            render: (_: any, c: any) => (
+              <span className="text-xs text-gray-700">{c.assignedTo?.fullName || "—"}</span>
+            ),
+          },
+        ]
+      : []),
     { title: "", key: "actions", width: 200, render: (_, c) => actionButtons(fromCustomer(c)) },
   ];
 
@@ -354,6 +462,7 @@ export default function SalesTasksPage() {
               isTask={isTask}
               now={now}
               currentUserId={currentUser?.id}
+              showOwner={isManager}
               onAction={(type) => {
                 if (type === "DETAIL") open("detail", lead);
                 if (type === "CALL") callAndLog(lead);
@@ -385,7 +494,7 @@ export default function SalesTasksPage() {
         title="Xử lý khách hàng"
         subtitle={
           <>
-            <b className="text-gray-800">{tasks.length}</b> nhiệm vụ cần xử lý
+            <b className="text-gray-800">{taskCounts.ALL}</b> nhiệm vụ cần xử lý
             {taskCounts.OVERDUE > 0 && (
               <span className="text-red-600"> · {taskCounts.OVERDUE} quá hạn</span>
             )}
@@ -393,12 +502,26 @@ export default function SalesTasksPage() {
         }
         actions={
           <>
+            {isManager && (
+              <Select
+                allowClear
+                showSearch
+                optionFilterProp="label"
+                placeholder="Tất cả nhân viên"
+                value={staffId}
+                onChange={changeStaff}
+                options={staffList.map((u) => ({ value: u.id, label: u.fullName || u.username }))}
+                className="w-48!"
+              />
+            )}
             <Tooltip title="Làm mới">
               <Button icon={<ReloadOutlined spin={loading} />} onClick={refreshAll} />
             </Tooltip>
-            <Button type="primary" icon={<UserAddOutlined />} onClick={() => setModal("add")}>
-              <span className="hidden sm:inline">Thêm khách</span>
-            </Button>
+            {!isManager && (
+              <Button type="primary" icon={<UserAddOutlined />} onClick={() => setModal("add")}>
+                <span className="hidden sm:inline">Thêm khách</span>
+              </Button>
+            )}
           </>
         }
       />
@@ -418,7 +541,7 @@ export default function SalesTasksPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <FilterChips
                     value={taskFilter}
-                    onChange={setTaskFilter}
+                    onChange={changeTaskFilter}
                     options={[
                       { value: "ALL", label: "Tất cả", count: taskCounts.ALL },
                       { value: "TODAY", label: "Hôm nay", count: taskCounts.TODAY, tone: "info" },
@@ -430,7 +553,7 @@ export default function SalesTasksPage() {
                     placeholder="Tìm tên, SĐT..."
                     prefix={<SearchOutlined className="text-gray-400" />}
                     value={taskSearch}
-                    onChange={(e) => setTaskSearch(e.target.value)}
+                    onChange={(e) => changeTaskSearch(e.target.value)}
                     className="w-full! sm:w-64! sm:ml-auto"
                   />
                 </div>
@@ -438,10 +561,10 @@ export default function SalesTasksPage() {
                 <Card className="hidden md:block shadow-sm rounded-xl" styles={{ body: { padding: 0 } }}>
                   <Table
                     {...tableProps}
-                    dataSource={filteredTasks}
+                    dataSource={tasks}
                     columns={taskColumns}
                     loading={loading}
-                    pagination={filteredTasks.length > 10 ? { pageSize: 10, className: "px-4!" } : false}
+                    pagination={serverPagination(taskPage, taskTotal, setTaskPage)}
                     onRow={(r) => ({ onClick: () => open("detail", r) })}
                     rowClassName={(r) =>
                       `cursor-pointer ${r.isOverdue && !isSelf(r.customer) ? "bg-red-50/40" : ""}`
@@ -449,7 +572,8 @@ export default function SalesTasksPage() {
                   />
                 </Card>
                 <div className="md:hidden">
-                  {loading ? <Spin className="block! py-10" /> : <MobileList items={filteredTasks} isTask />}
+                  {loading ? <Spin className="block! py-10" /> : <MobileList items={tasks} isTask />}
+                  <MobilePager state={taskPage} total={taskTotal} onChange={setTaskPage} />
                 </div>
 
                 {/* Nhắc bảo dưỡng */}
@@ -461,7 +585,7 @@ export default function SalesTasksPage() {
                       <ToolOutlined className="text-blue-700 mr-2" />
                       Lịch nhắc bảo dưỡng
                       <span className="ml-2 text-xs font-normal text-gray-500">
-                        {maintenanceTasks.length} khách
+                        {mtTotal} khách
                       </span>
                     </span>
                   }
@@ -470,7 +594,19 @@ export default function SalesTasksPage() {
                     rowKey="id"
                     size="small"
                     dataSource={maintenanceTasks}
-                    pagination={maintenanceTasks.length > 5 ? { pageSize: 5, className: "px-4!" } : false}
+                    loading={mtLoading}
+                    pagination={
+                      mtTotal > MT_PAGE_SIZE
+                        ? {
+                            current: mtPage,
+                            pageSize: MT_PAGE_SIZE,
+                            total: mtTotal,
+                            onChange: setMtPage,
+                            showSizeChanger: false,
+                            className: "px-4!",
+                          }
+                        : false
+                    }
                     scroll={{ x: 600 }}
                     locale={{
                       emptyText: (
@@ -529,7 +665,7 @@ export default function SalesTasksPage() {
             key: "customers",
             label: (
               <span>
-                <TeamOutlined /> Khách hàng của tôi
+                <TeamOutlined /> {isManager ? "Khách hàng nhân viên" : "Khách hàng của tôi"}
               </span>
             ),
             children: (
@@ -537,7 +673,7 @@ export default function SalesTasksPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <FilterChips
                     value={custUrgency}
-                    onChange={setCustUrgency}
+                    onChange={changeCustUrgency}
                     options={[
                       { value: "ALL", label: "Tất cả" },
                       { value: "HOT", label: "HOT", count: stats.HOT, tone: "danger" },
@@ -551,7 +687,7 @@ export default function SalesTasksPage() {
                     placeholder="Tìm tên, SĐT, dòng xe..."
                     prefix={<SearchOutlined className="text-gray-400" />}
                     value={custSearch}
-                    onChange={(e) => setCustSearch(e.target.value)}
+                    onChange={(e) => changeCustSearch(e.target.value)}
                     className="w-full! sm:w-64! sm:ml-auto"
                   />
                 </div>
@@ -562,7 +698,7 @@ export default function SalesTasksPage() {
                     dataSource={customers}
                     columns={customerColumns}
                     loading={customersLoading}
-                    pagination={customers.length > 10 ? { pageSize: 10, className: "px-4!" } : false}
+                    pagination={serverPagination(custPage, custTotal, setCustPage)}
                     onRow={(r) => ({ onClick: () => open("detail", fromCustomer(r)) })}
                   />
                 </Card>
@@ -572,6 +708,7 @@ export default function SalesTasksPage() {
                   ) : (
                     <MobileList items={customers} isTask={false} />
                   )}
+                  <MobilePager state={custPage} total={custTotal} onChange={setCustPage} />
                 </div>
               </div>
             ),
@@ -658,6 +795,30 @@ export default function SalesTasksPage() {
         onFinish={(values: any) =>
           submit(() => selfCreateCustomerAction(values), "Đã thêm khách hàng mới")
         }
+      />
+    </div>
+  );
+}
+
+/** Phân trang gọn cho danh sách thẻ trên điện thoại */
+function MobilePager({
+  state,
+  total,
+  onChange,
+}: {
+  state: { page: number; pageSize: number };
+  total: number;
+  onChange: (v: { page: number; pageSize: number }) => void;
+}) {
+  if (total <= state.pageSize) return null;
+  return (
+    <div className="flex justify-center pt-3">
+      <Pagination
+        simple
+        current={state.page}
+        pageSize={state.pageSize}
+        total={total}
+        onChange={(page) => onChange({ ...state, page })}
       />
     </div>
   );

@@ -67,14 +67,19 @@ const ROLE_PERMISSIONS: Record<string, string[]> = {
   "/dashboard/inventory-report": ["ADMIN", "MANAGER", "ADMIN_MANAGER"],
 
   // --- NGHIỆP VỤ SALE ---
-  "/dashboard/sales-inventory": ["ADMIN", "SALES_STAFF"],
+  "/dashboard/sales-inventory": ["ADMIN", "SALES_STAFF", "MANAGER"],
   "/dashboard/contract-sales": ["ADMIN", "SALES_STAFF"],
-  "/dashboard/sales/history": ["ADMIN", "SALES_STAFF"],
+  "/dashboard/sales/history": ["ADMIN", "SALES_STAFF", "MANAGER"],
 
   // --- NGHIỆP VỤ THU MUA ---
-  "/dashboard/assigned-tasks": ["ADMIN", "PURCHASE_STAFF", "APPRAISER"],
+  "/dashboard/assigned-tasks": [
+    "ADMIN",
+    "PURCHASE_STAFF",
+    "APPRAISER",
+    "MANAGER",
+  ],
   "/dashboard/contract-purchase": ["ADMIN", "PURCHASE_STAFF"],
-  "/dashboard/purchase/history": ["ADMIN", "PURCHASE_STAFF"],
+  "/dashboard/purchase/history": ["ADMIN", "PURCHASE_STAFF", "MANAGER"],
   "/dashboard/new-car-inbound": ["ADMIN", "SALE_MANAGER", "MANAGER"],
   "/dashboard/new-car-report": ["ADMIN"],
 
