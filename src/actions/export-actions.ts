@@ -5,6 +5,7 @@
 import dayjs from "@/lib/dayjs";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/session-server";
+import { redactCareLog } from "@/lib/branch-transfer";
 
 export async function getExportCustomerData(
   startDate?: Date,
@@ -98,7 +99,7 @@ export async function getExportCustomerData(
   });
 
   // 4. Transform dữ liệu & Tự Sắp xếp bằng JavaScript (Tầng Node.js)
-  const serializedData = customers.map((customer) => {
+  const serializedData = redactCareLog(user, customers).map((customer) => {
     // Tự sắp xếp mảng phụ bằng JS thay vì bắt MySQL gồng gánh
     const sortedActivities = [...customer.activities].sort(
       (a, b) =>
@@ -155,7 +156,10 @@ export async function getExportCustomerData(
 
     return {
       ...customer,
-      frozenReason: customer.status === "FROZEN" ? frozenReason : "N/A",
+      frozenReason:
+        customer.status === "FROZEN" || customer.status === "TRANSFERRED"
+          ? frozenReason
+          : "N/A",
       lostReason:
         customer.status === "LOSE" || customer.status === "CANCELLED"
           ? lostReason

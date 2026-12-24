@@ -13,6 +13,7 @@ export const translateStatus = (status: string) => {
     DEAL_DONE: "Thành công",
     LOSE: "LOST",
     FROZEN: "Đóng băng",
+    TRANSFERRED: "Đã chuyển giao",
     CANCELLED: "Đã hủy",
     INSPECTED: "Đã xem xe",
     NOT_INSPECTED: "Chưa xem xe",
@@ -179,7 +180,7 @@ export const handleExportFullCustomerExcel = async (
 
   sellLeads.forEach((item, index) => {
     const reasonDetail =
-      item.status === "FROZEN"
+      item.status === "FROZEN" || item.status === "TRANSFERRED"
         ? item.frozenReason
         : item.status === "LOSE" || item.status === "CANCELLED"
           ? item.lostReason
@@ -289,7 +290,7 @@ export const handleExportFullCustomerExcel = async (
     const isFuture =
       item.nextContactAt && dayjs(item.nextContactAt).isAfter(today);
     const reasonDetail =
-      item.status === "FROZEN"
+      item.status === "FROZEN" || item.status === "TRANSFERRED"
         ? item.frozenReason
         : item.status === "LOSE" || item.status === "CANCELLED"
           ? item.lostReason
@@ -465,7 +466,7 @@ export const handleExportFullCustomerExcelManager = async (data: any[]) => {
 
   sellLeads.forEach((item) => {
     const reasonDetail =
-      item.status === "FROZEN"
+      item.status === "FROZEN" || item.status === "TRANSFERRED"
         ? item.frozenReason
         : item.status === "LOSE" || item.status === "CANCELLED"
           ? item.lostReason
@@ -554,7 +555,7 @@ export const handleExportFullCustomerExcelManager = async (data: any[]) => {
 
   buyLeads.forEach((item) => {
     const reasonDetail =
-      item.status === "FROZEN"
+      item.status === "FROZEN" || item.status === "TRANSFERRED"
         ? item.frozenReason
         : item.status === "LOSE" || item.status === "CANCELLED"
           ? item.lostReason

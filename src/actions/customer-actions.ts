@@ -17,6 +17,14 @@ import { LeadStatus, Prisma, TaskStatus, UrgencyType } from "@prisma/client";
 import { getCurrentUser } from "@/lib/session-server";
 import dayjs from "@/lib/dayjs";
 import { getReferralTypeLabel } from "@/lib/utils";
+import {
+  assertNotTransferred,
+  TRANSFERRED_LOCK_MESSAGE,
+} from "@/lib/transfer-guard";
+import {
+  redactCareLog,
+  TRANSFER_TICKET_SELECT,
+} from "@/lib/branch-transfer";
 
 import ExcelJS from "exceljs";
 
@@ -96,7 +104,12 @@ export async function createCustomerAction(rawData: any) {
 
     // 2. KIỂM TRA TRÙNG LẶP RIÊNG BIỆT (PHÂN LUỒNG MUA VÀ BÁN)
     const activeStatuses = {
-      notIn: [LeadStatus.DEAL_DONE, LeadStatus.CANCELLED, LeadStatus.LOSE],
+      notIn: [
+        LeadStatus.DEAL_DONE,
+        LeadStatus.CANCELLED,
+        LeadStatus.LOSE,
+        LeadStatus.TRANSFERRED,
+      ],
     };
 
     const phoneConditions = [
@@ -535,6 +548,7 @@ export async function updateCustomerStatusAction(
     const now = new Date();
 
     await db.$transaction(async (tx) => {
+      await assertNotTransferred(tx, customerId);
       const updateData: any = { status, lastContactAt: now };
 
       if (nextContactAt) {
@@ -576,6 +590,7 @@ export async function updateCustomerStatusAction(
 export async function assignCustomerAction(
   customerId: string,
   staffId: string,
+  referrerId?: string,
 ) {
   try {
     const currentUser = await getCurrentUser();
@@ -584,6 +599,58 @@ export async function assignCustomerAction(
       !["ADMIN", "MANAGER", "ADMIN_MANAGER"].includes(currentUser.role)
     ) {
       return { success: false, error: "Bạn không có quyền phân bổ khách." };
+    }
+
+    const customer = await db.customer.findUnique({
+      where: { id: customerId },
+      select: {
+        status: true,
+        branchId: true,
+        assignedToId: true,
+        transferIn: { select: { id: true } },
+      },
+    });
+    if (!customer) return { success: false, error: "Không tìm thấy khách hàng." };
+    if (customer.status === "TRANSFERRED")
+      return { success: false, error: TRANSFERRED_LOCK_MESSAGE };
+
+    // Khách nhận từ chi nhánh khác: lần phân công đầu tiên do quản lý bên nhận
+    // thực hiện và bắt buộc chọn lại người giới thiệu.
+    let newReferrer: { id: string; fullName: string | null } | null = null;
+    if (customer.transferIn && !customer.assignedToId) {
+      const isGlobal =
+        currentUser.role === "ADMIN" || !!currentUser.isGlobalManager;
+      if (!isGlobal && currentUser.branchId !== customer.branchId)
+        return {
+          success: false,
+          error: "Khách hàng không thuộc chi nhánh của bạn.",
+        };
+      if (!referrerId)
+        return { success: false, error: "Vui lòng chọn người giới thiệu." };
+
+      const [referrer, staff] = await Promise.all([
+        db.user.findFirst({
+          where: { id: referrerId, active: true },
+          select: { id: true, fullName: true },
+        }),
+        db.user.findFirst({
+          where: {
+            id: staffId,
+            active: true,
+            branchId: customer.branchId,
+            role: { in: ["SALES_STAFF", "PURCHASE_STAFF", "MANAGER"] },
+          },
+          select: { id: true },
+        }),
+      ]);
+      if (!referrer)
+        return { success: false, error: "Không tìm thấy người giới thiệu." };
+      if (!staff)
+        return {
+          success: false,
+          error: "Người phụ trách phải thuộc chi nhánh nhận khách.",
+        };
+      newReferrer = referrer;
     }
 
     const now = new Date();
@@ -606,6 +673,7 @@ export async function assignCustomerAction(
           assignedToId: staffId,
           status: LeadStatus.ASSIGNED,
           assignedAt: now,
+          ...(newReferrer ? { referrerId: newReferrer.id } : {}),
           // Tạo Task trực tiếp trong update customer
           tasks: {
             create: {
@@ -625,7 +693,9 @@ export async function assignCustomerAction(
         data: {
           customerId,
           status: LeadStatus.ASSIGNED,
-          note: `Quản lý đã phân bổ khách hàng này cho bạn.`,
+          note: `Quản lý đã phân bổ khách hàng này cho bạn.${
+            newReferrer ? ` Người giới thiệu: ${newReferrer.fullName}.` : ""
+          }`,
           createdById: currentUser.id, // Người thực hiện phân bổ (quản lý)
         },
       });
@@ -702,8 +772,14 @@ export async function getCustomersAction(filters?: {
     // Bộ lọc nền (chưa lọc trạng thái) dùng để đếm số lượng theo trạng thái
     const baseWhere = { ...where, AND: [...andConditions] };
 
+    // Hồ sơ đã chuyển giao không còn cần phân bổ
+    const unassignedCondition = {
+      assignedToId: null,
+      status: { not: "TRANSFERRED" },
+    };
+
     if (filters?.status === "UNASSIGNED") {
-      where.AND = [...andConditions, { assignedToId: null }];
+      where.AND = [...andConditions, unassignedCondition];
     } else if (filters?.status) {
       where.AND = [...andConditions, { status: filters.status }];
     }
@@ -739,6 +815,8 @@ export async function getCustomersAction(filters?: {
       province: true,
       assignedToId: true,
       assignedAt: true,
+      transferIn: { select: TRANSFER_TICKET_SELECT },
+      transferOut: { select: TRANSFER_TICKET_SELECT },
       tradeInModel: { select: { name: true } },
       assignedTo: { select: { fullName: true, id: true } },
       branch: { select: { name: true } },
@@ -777,7 +855,7 @@ export async function getCustomersAction(filters?: {
         where: baseWhere,
         _count: { _all: true },
       }),
-      db.customer.count({ where: { ...baseWhere, AND: [...andConditions, { assignedToId: null }] } }),
+      db.customer.count({ where: { ...baseWhere, AND: [...andConditions, unassignedCondition] } }),
     ]);
 
     // Thống kê theo trạng thái trên TOÀN BỘ dữ liệu (không chỉ trang hiện tại)
@@ -1135,6 +1213,8 @@ export async function getLeadsAction(params: {
         carModel: { select: { name: true } },
         tradeInModel: { select: { name: true } },
         leadCar: true,
+        transferIn: { select: TRANSFER_TICKET_SELECT },
+        transferOut: { select: TRANSFER_TICKET_SELECT },
         activities: {
           orderBy: { createdAt: "desc" },
           take: 3,
@@ -1160,7 +1240,9 @@ export async function getLeadsAction(params: {
   }
 
   // --- 6. SERIALIZE DECIMAL ---
-  const serializedData = JSON.parse(JSON.stringify(data));
+  const serializedData = JSON.parse(
+    JSON.stringify(redactCareLog(user, data)),
+  );
 
   return { data: serializedData, total, statusCounts };
 }
@@ -1183,7 +1265,9 @@ export async function getOverdueCustomersAction(params: {
 
   const where: any = {
     createdAt: { lt: sixtyDaysAgo },
-    status: { notIn: ["DEAL_DONE", "CANCELLED", "LOSE", "FROZEN"] },
+    status: {
+      notIn: ["DEAL_DONE", "CANCELLED", "LOSE", "FROZEN", "TRANSFERRED"],
+    },
   };
 
   if (isAdmin) {
@@ -1325,6 +1409,7 @@ export async function freezeOverdueCustomersAction(customerIds: string[]) {
     const customersToFreeze = await db.customer.findMany({
       where: {
         id: { in: customerIds },
+        status: { not: "TRANSFERRED" },
         ...(isAdmin ? {} : { branchId: auth.branchId }),
       },
       include: {
@@ -1527,7 +1612,7 @@ export async function getLeadsWithoutSensitiveAction(params: {
   ]);
 
   // --- 4. FIX SERIALIZATION (DECIMAL & DATES) ---
-  const serializedData = data.map((customer) => ({
+  const serializedData = redactCareLog(user, data).map((customer) => ({
     ...customer,
     leadCar: customer.leadCar
       ? {
@@ -1688,7 +1773,7 @@ export async function getLeadsWithoutSensitiveActionGSM(params: {
   ]);
 
   // --- 4. FIX SERIALIZATION (DECIMAL & DATES) ---
-  const serializedData = data.map((customer) => ({
+  const serializedData = redactCareLog(user, data).map((customer) => ({
     ...customer,
     leadCar: customer.leadCar
       ? {
@@ -1802,6 +1887,8 @@ export async function deleteCustomerAction(customerId: string) {
       where: { id: customerId },
       select: {
         branchId: true,
+        transferIn: { select: { id: true } },
+        transferOut: { select: { id: true } },
         _count: { select: { contracts: true, ownerHistories: true } },
       },
     });
@@ -1823,6 +1910,10 @@ export async function deleteCustomerAction(customerId: string) {
     // Không xóa khách đã có hợp đồng / lịch sử sở hữu xe (dữ liệu pháp lý)
     if (customer._count.contracts > 0)
       throw new Error("Khách hàng đã có hợp đồng, không thể xóa.");
+    if (customer.transferIn || customer.transferOut)
+      throw new Error(
+        "Hồ sơ có phiếu chuyển giao chi nhánh, phải giữ lại để đối chiếu.",
+      );
     if (customer._count.ownerHistories > 0)
       throw new Error("Khách hàng đã có lịch sử sở hữu xe, không thể xóa.");
 
@@ -1941,7 +2032,10 @@ export async function getCustomerList({
         where.AND = [
           scopeCondition,
           {
-            OR: [{ status: "FROZEN" }, { isLate: true }],
+            OR: [
+              { status: { in: ["FROZEN", "TRANSFERRED"] } },
+              { isLate: true },
+            ],
           },
         ];
         break;

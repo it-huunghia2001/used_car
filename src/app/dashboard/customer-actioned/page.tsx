@@ -146,7 +146,6 @@ function CustomerManager() {
       render: (status: string, record: any) => {
         let color = "blue";
         let icon = <CheckCircleOutlined />;
-        // eslint-disable-next-line prefer-const
         let label = status;
 
         if (record.isLate) {
@@ -156,6 +155,10 @@ function CustomerManager() {
           switch (status) {
             case "FROZEN":
               color = "default";
+              break;
+            case "TRANSFERRED":
+              color = "purple";
+              label = "Đã chuyển giao";
               break;
             case "LOSE":
               color = "magenta";

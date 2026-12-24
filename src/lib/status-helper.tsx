@@ -9,6 +9,7 @@ import {
   StopOutlined,
   ClockCircleOutlined,
   EyeOutlined,
+  SwapOutlined,
 } from "@ant-design/icons";
 import { Tag } from "antd";
 import { SnowflakeIcon } from "lucide-react";
@@ -67,6 +68,12 @@ export const getLeadStatusHelper = (status: string) => {
         label: "Đóng băng",
         color: "#67bed9",
         icon: <SnowflakeIcon />,
+      };
+    case "TRANSFERRED":
+      return {
+        label: "Đã chuyển giao",
+        color: "purple",
+        icon: <SwapOutlined />,
       };
     case "PENDING_LOSE_APPROVAL":
       return {

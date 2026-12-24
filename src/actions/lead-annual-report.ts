@@ -65,7 +65,7 @@ const createMonthReport = (month: number): MonthReport => ({
 const STATUS_GROUP: Record<GroupKey, LeadStatus[]> = {
   SUCCESS: [LeadStatus.DEAL_DONE],
   LOSE: [LeadStatus.LOSE, LeadStatus.CANCELLED, LeadStatus.REJECTED_APPROVAL],
-  FROZEN: [LeadStatus.FROZEN],
+  FROZEN: [LeadStatus.FROZEN, LeadStatus.TRANSFERRED],
   REMAINING: [],
 };
 

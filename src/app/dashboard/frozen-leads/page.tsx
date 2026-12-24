@@ -17,6 +17,7 @@ import {
   Descriptions,
   Divider,
   Empty,
+  Tabs,
 } from "antd";
 import {
   CloudSyncOutlined,
@@ -27,6 +28,7 @@ import {
   PhoneOutlined,
   EyeOutlined,
   TeamOutlined,
+  SwapOutlined,
 } from "@ant-design/icons";
 import { getFrozenLeadsAction } from "@/actions/customer-actions";
 import { unfreezeCustomerAction } from "@/actions/task-actions";
@@ -34,6 +36,8 @@ import { getStaffByBranchAction,
   getReferrerCandidatesAction } from "@/actions/user-actions";
 import dayjs from "@/lib/dayjs";
 import ModalUnfreeze from "@/components/frozen-leads/ModalUnfreeze";
+import ModalTransferBranch from "@/components/frozen-leads/ModalTransferBranch";
+import TransferredLeadsTab from "@/components/frozen-leads/TransferredLeadsTab";
 import { ColumnsType } from "antd/es/table";
 
 const { Title, Text } = Typography;
@@ -60,6 +64,7 @@ export default function FrozenLeadsPage() {
   const [isUnfreezeOpen, setIsUnfreezeOpen] = useState(false);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [selectedLead, setSelectedLead] = useState<any>(null);
+  const [transferLead, setTransferLead] = useState<any>(null);
 
   // Hàm load dữ liệu từ API
   const loadData = useCallback(async () => {
@@ -121,7 +126,7 @@ export default function FrozenLeadsPage() {
     {
       title: "KHÁCH HÀNG / XE",
       key: "customer",
-      width: 250,
+      width: 200,
       render: (r: any) => (
         <Space direction="vertical" size={0}>
           <Text strong className="text-indigo-700">
@@ -142,6 +147,7 @@ export default function FrozenLeadsPage() {
     {
       title: "NGUỒN GỐC",
       key: "referrer",
+      width: 150,
       render: (r: any) => (
         <Space direction="vertical" size={0}>
           <Text className="text-xs">
@@ -156,6 +162,7 @@ export default function FrozenLeadsPage() {
     {
       title: "LÝ DO ĐÓNG BĂNG",
       key: "reason",
+      width: 200,
       render: (r: any) => {
         const lastAct = r.activities?.[0];
         return (
@@ -175,6 +182,7 @@ export default function FrozenLeadsPage() {
     {
       title: "NHÂN VIÊN CŨ",
       key: "assignedTo",
+      width: 150,
       render: (r: any) => (
         <div className="flex flex-col">
           <Text className="text-xs font-medium">
@@ -188,6 +196,7 @@ export default function FrozenLeadsPage() {
     },
     {
       title: "THAO TÁC",
+      width: 345,
       align: "right",
       render: (r: any) => (
         <Space>
@@ -212,6 +221,13 @@ export default function FrozenLeadsPage() {
           >
             Rã băng
           </Button>
+          <Button
+            size="small"
+            icon={<SwapOutlined />}
+            onClick={() => setTransferLead(r)}
+          >
+            Chuyển chi nhánh
+          </Button>
         </Space>
       ),
     },
@@ -220,59 +236,78 @@ export default function FrozenLeadsPage() {
   return (
     <div className="p-6 bg-[#f0f2f5] min-h-screen">
       <Card className="rounded-xl shadow-sm border-none">
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
-          <div>
-            <Title level={4} className="m-0!">
-              <ClockCircleOutlined className="text-red-500 mr-2" />
-              DANH SÁCH HỒ SƠ ĐANG ĐÓNG BĂNG
-            </Title>
-            <Text type="secondary">
-              Tìm thấy {data.length} khách hàng cần xử lý rã băng
-            </Text>
-          </div>
+        <Tabs
+          destroyOnHidden
+          items={[
+            {
+              key: "frozen",
+              label: "Đang đóng băng",
+              children: (
+                <>
+                  <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
+                    <div>
+                      <Title level={4} className="m-0!">
+                        <ClockCircleOutlined className="text-red-500 mr-2" />
+                        DANH SÁCH HỒ SƠ ĐANG ĐÓNG BĂNG
+                      </Title>
+                      <Text type="secondary">
+                        Tìm thấy {data.length} khách hàng cần xử lý rã băng
+                      </Text>
+                    </div>
 
-          <Space wrap>
-            <Input
-              placeholder="Tên, SĐT, Biển số..."
-              prefix={<SearchOutlined className="text-gray-400" />}
-              value={searchText}
-              allowClear
-              onChange={(e) => setSearchText(e.target.value)}
-              style={{ width: 220 }}
-            />
-            <Select
-              placeholder="Nhân viên tiếp nhận"
-              allowClear
-              style={{ width: 200 }}
-              suffixIcon={<FilterOutlined />}
-              onChange={(val) => setFilterStaff(val)}
-              options={salesStaff.map((s) => ({
-                label: `${s.fullName} (${s.branch?.name || "VP"})`,
-                value: s.id,
-              }))}
-            />
-            <Button
-              icon={<CloudSyncOutlined />}
-              onClick={loadData}
-              loading={loading}
-            >
-              Làm mới
-            </Button>
-          </Space>
-        </div>
+                    <Space wrap>
+                      <Input
+                        placeholder="Tên, SĐT, Biển số..."
+                        prefix={<SearchOutlined className="text-gray-400" />}
+                        value={searchText}
+                        allowClear
+                        onChange={(e) => setSearchText(e.target.value)}
+                        style={{ width: 220 }}
+                      />
+                      <Select
+                        placeholder="Nhân viên tiếp nhận"
+                        allowClear
+                        style={{ width: 200 }}
+                        suffixIcon={<FilterOutlined />}
+                        onChange={(val) => setFilterStaff(val)}
+                        options={salesStaff.map((s) => ({
+                          label: `${s.fullName} (${s.branch?.name || "VP"})`,
+                          value: s.id,
+                        }))}
+                      />
+                      <Button
+                        icon={<CloudSyncOutlined />}
+                        onClick={loadData}
+                        loading={loading}
+                      >
+                        Làm mới
+                      </Button>
+                    </Space>
+                  </div>
 
-        <Table
-          dataSource={data}
-          columns={columns}
-          rowKey="id"
-          loading={loading}
-          pagination={{ pageSize: 10, showSizeChanger: false }}
-          locale={{
-            emptyText: (
-              <Empty description="Không có khách hàng nào đang đóng băng" />
-            ),
-          }}
-          className="custom-table"
+                  <Table
+                    dataSource={data}
+                    columns={columns}
+                    rowKey="id"
+                    loading={loading}
+                    scroll={{ x: 1050 }}
+                    pagination={{ pageSize: 10, showSizeChanger: false }}
+                    locale={{
+                      emptyText: (
+                        <Empty description="Không có khách hàng nào đang đóng băng" />
+                      ),
+                    }}
+                    className="custom-table"
+                  />
+                </>
+              ),
+            },
+            {
+              key: "transferred",
+              label: "Đã chuyển giao",
+              children: <TransferredLeadsTab />,
+            },
+          ]}
         />
       </Card>
 
@@ -392,6 +427,15 @@ export default function FrozenLeadsPage() {
         referrerOptions={referrerOptions}
         loading={unfreezing}
         onFinish={handleUnfreeze}
+      />
+
+      <ModalTransferBranch
+        lead={transferLead}
+        onClose={() => setTransferLead(null)}
+        onDone={() => {
+          setTransferLead(null);
+          loadData();
+        }}
       />
 
       <style jsx global>{`

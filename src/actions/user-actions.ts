@@ -461,7 +461,8 @@ export async function getReferrerCandidatesAction() {
   if (!auth) return { success: false, error: "Phiên đăng nhập hết hạn", data: [] };
 
   const canManage =
-    auth.role === "ADMIN" || auth.role === "MANAGER" || !!auth.isGlobalManager;
+    ["ADMIN", "MANAGER", "ADMIN_MANAGER"].includes(auth.role) ||
+    !!auth.isGlobalManager;
   if (!canManage) return { success: false, error: "Không có quyền", data: [] };
 
   try {

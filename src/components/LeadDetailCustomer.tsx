@@ -38,6 +38,7 @@ import dayjs from "@/lib/dayjs";
 import { getLeadStatusHelper } from "@/lib/status-helper";
 import { translateSource } from "@/utils/excel-helper";
 import { UrgencyBadge } from "@/lib/urgencyBadge";
+import TransferTicket from "@/components/transfer/TransferTicket";
 
 const { Text, Title } = Typography;
 
@@ -142,6 +143,12 @@ export default function LeadDetailModal({
           </div>
         </div>
       </div>
+
+      <TransferTicket
+        transferIn={lead.transferIn}
+        transferOut={lead.transferOut}
+        className="mx-6 mt-6"
+      />
 
       <div className="p-6 grid grid-cols-12 gap-6">
         {/* LEFT COLUMN: Lead Information */}

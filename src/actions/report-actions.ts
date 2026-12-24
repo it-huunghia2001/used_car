@@ -458,7 +458,7 @@ export async function getAdvancedReportAction(
   const categories = {
     SUCCESS: [LeadStatus.DEAL_DONE],
     LOSE: [LeadStatus.LOSE, LeadStatus.CANCELLED, LeadStatus.REJECTED_APPROVAL],
-    FROZEN: [LeadStatus.FROZEN],
+    FROZEN: [LeadStatus.FROZEN, LeadStatus.TRANSFERRED] as LeadStatus[],
   };
 
   const createEmptyMonth = (i: number): MonthlyAnalytics => ({
@@ -678,7 +678,7 @@ function processLeadMatrix(leads: any[]): MonthlyAnalytics[] {
   const categories = {
     SUCCESS: [LeadStatus.DEAL_DONE],
     LOSE: [LeadStatus.LOSE, LeadStatus.CANCELLED, LeadStatus.REJECTED_APPROVAL],
-    FROZEN: [LeadStatus.FROZEN],
+    FROZEN: [LeadStatus.FROZEN, LeadStatus.TRANSFERRED] as LeadStatus[],
   };
 
   const createEmptyMatrix = (): InspectionMatrix => ({
@@ -861,7 +861,8 @@ export async function getSalesReportAction(
       const status = lead.status as LeadStatus;
       if (status === "DEAL_DONE") acc.totalSuccess++;
       else if (LOSE_GROUP.includes(status)) acc.totalLost++;
-      else if (status === "FROZEN") acc.totalFrozen++;
+      else if (status === "FROZEN" || status === "TRANSFERRED")
+        acc.totalFrozen++;
       else acc.totalActive++;
       return acc;
     },
@@ -1377,7 +1378,10 @@ export async function getAdvancedStaffReport(filters: {
       total: customers.length,
       new: customers.filter((c) => c.status === "NEW").length,
       contacted: customers.filter(
-        (c) => c.status !== "NEW" && c.status !== "FROZEN",
+        (c) =>
+          c.status !== "NEW" &&
+          c.status !== "FROZEN" &&
+          c.status !== "TRANSFERRED",
       ).length,
       inspected: customers.filter((c) => c.inspectStatus === "INSPECTED")
         .length,
@@ -1389,7 +1393,9 @@ export async function getAdvancedStaffReport(filters: {
       hot: customers.filter((c) => c.urgencyLevel === "HOT").length,
       warm: customers.filter((c) => c.urgencyLevel === "WARM").length,
       cool: customers.filter((c) => c.urgencyLevel === "COOL").length,
-      frozen: customers.filter((c) => c.status === "FROZEN").length,
+      frozen: customers.filter(
+        (c) => c.status === "FROZEN" || c.status === "TRANSFERRED",
+      ).length,
       late: customers.filter((c) => c.isLate).length,
     };
 

@@ -38,6 +38,9 @@ import {
 } from "@/actions/customer-actions";
 import { getEligibleStaffAction } from "@/actions/user-actions";
 import dayjs from "@/lib/dayjs";
+import type { TransferTicketData } from "@/lib/branch-transfer";
+import TransferTicket from "@/components/transfer/TransferTicket";
+import ModalAssignTransferred from "@/components/transfer/ModalAssignTransferred";
 
 const { Text } = Typography;
 
@@ -46,6 +49,7 @@ interface UserData {
   id: string;
   fullName: string | null;
   role: string;
+  branchId: string | null;
 }
 
 interface CustomerData {
@@ -66,6 +70,8 @@ interface CustomerData {
   budget?: string | null;
   expectedPrice?: string | null;
   assignedToId: string | null;
+  transferIn?: (TransferTicketData & { toBranchId: string }) | null;
+  transferOut?: TransferTicketData | null;
   referrer: {
     fullName: string | null;
     username: string;
@@ -82,6 +88,10 @@ interface CustomerData {
     reason?: { content: string } | null;
   }[];
 }
+
+/** Khách nhận từ chi nhánh khác, chưa phân công: người giới thiệu chỉ là giá trị tạm */
+const isPendingIncoming = (c: CustomerData) =>
+  !!c.transferIn && !c.assignedToId && c.status !== "TRANSFERRED";
 
 // ================== Cấu hình hiển thị ==================
 const TYPE_CONFIG: Record<string, { label: string; color: string }> = {
@@ -106,6 +116,7 @@ const STATUS_CONFIG: Record<string, { label: string; color: string }> = {
   LOSE: { label: "Thất bại", color: "error" },
   CANCELLED: { label: "Đã hủy", color: "default" },
   FROZEN: { label: "Đóng băng", color: "default" },
+  TRANSFERRED: { label: "Đã chuyển giao", color: "purple" },
 };
 
 // Thứ tự các bộ lọc nhanh theo trạng thái
@@ -123,6 +134,7 @@ const QUICK_FILTERS = [
   "DEAL_DONE",
   "LOSE",
   "FROZEN",
+  "TRANSFERRED",
   "CANCELLED",
 ];
 
@@ -229,6 +241,12 @@ export default function CustomerManagementPage() {
     null,
   );
 
+  // Khách nhận từ chi nhánh khác đang chờ phân công lần đầu
+  const [incoming, setIncoming] = useState<{
+    customer: CustomerData;
+    staffId: string;
+  } | null>(null);
+
   const loadData = useCallback(async (p: typeof params) => {
     setLoading(true);
     try {
@@ -288,6 +306,10 @@ export default function CustomerManagementPage() {
 
   const onAssign = (record: CustomerData, staffId: string) => {
     if (staffId === record.assignedToId) return;
+    if (isPendingIncoming(record)) {
+      setIncoming({ customer: record, staffId });
+      return;
+    }
     // Đổi người phụ trách sẽ hủy task đang chờ của người cũ -> cần xác nhận
     if (record.assignedToId) {
       const newStaff = staffs.find((s) => s.id === staffId);
@@ -316,6 +338,7 @@ export default function CustomerManagementPage() {
         value: s.id,
         label: s.fullName || "(Chưa có tên)",
         role: s.role,
+        branchId: s.branchId,
       })),
     [staffs],
   );
@@ -343,6 +366,15 @@ export default function CustomerManagementPage() {
       render: (_, r) => (
         <div className="flex flex-col gap-0.5">
           <span className="font-semibold text-gray-900">{r.fullName}</span>
+          {r.transferIn && (
+            <Tooltip
+              title={`Từ ${r.transferIn.fromBranchName} lúc ${dayjs(r.transferIn.transferredAt).format("HH:mm DD/MM/YYYY")}`}
+            >
+              <Tag color="purple" className="m-0! w-fit">
+                Khách chuyển giao
+              </Tag>
+            </Tooltip>
+          )}
           <a
             href={`tel:${r.phone}`}
             onClick={(e) => e.stopPropagation()}
@@ -370,16 +402,19 @@ export default function CustomerManagementPage() {
       title: "Người giới thiệu",
       key: "referrer",
       width: 170,
-      render: (_, r) => (
-        <div className="text-xs leading-5">
-          <div className="font-medium text-gray-700">
-            {r.referrer?.fullName || r.referrer?.username || "—"}
+      render: (_, r) =>
+        isPendingIncoming(r) ? (
+          <span className="text-xs italic text-amber-600">Chờ chọn lại</span>
+        ) : (
+          <div className="text-xs leading-5">
+            <div className="font-medium text-gray-700">
+              {r.referrer?.fullName || r.referrer?.username || "—"}
+            </div>
+            <div className="text-gray-400">
+              {r.referrer?.branch?.name || r.branch?.name || "Hệ thống"}
+            </div>
           </div>
-          <div className="text-gray-400">
-            {r.referrer?.branch?.name || r.branch?.name || "Hệ thống"}
-          </div>
-        </div>
-      ),
+        ),
     },
     {
       title: "Trạng thái",
@@ -401,13 +436,15 @@ export default function CustomerManagementPage() {
       render: (_, r) => {
         // Nếu người đang phụ trách không còn trong danh sách được giao
         // (khác chi nhánh, đã nghỉ...) vẫn hiển thị tên thay vì ô trống / ID.
-        const opts =
-          r.assignedTo && !staffOptions.some((o) => o.value === r.assignedTo!.id)
+        const opts = isPendingIncoming(r)
+          ? staffOptions.filter((o) => o.branchId === r.transferIn!.toBranchId)
+          : r.assignedTo && !staffOptions.some((o) => o.value === r.assignedTo!.id)
             ? [
                 {
                   value: r.assignedTo.id,
                   label: `${r.assignedTo.fullName || "Không rõ"} (ngoài danh sách)`,
                   role: "",
+                  branchId: null,
                 },
                 ...staffOptions,
               ]
@@ -422,7 +459,7 @@ export default function CustomerManagementPage() {
               status={r.assignedToId ? undefined : "warning"}
               value={r.assignedToId ?? undefined}
               loading={assigningId === r.id}
-              disabled={assigningId === r.id}
+              disabled={assigningId === r.id || r.status === "TRANSFERRED"}
               options={opts}
               onChange={(val) => onAssign(r, val)}
               optionRender={(o) => (
@@ -585,11 +622,24 @@ export default function CustomerManagementPage() {
             className: "px-4!",
           }}
           rowClassName={(r) =>
-            `cursor-pointer ${r.assignedToId ? "" : "bg-amber-50/40"}`
+            `cursor-pointer ${r.assignedToId || r.status === "TRANSFERRED" ? "" : "bg-amber-50/40"}`
           }
           onRow={(record) => ({ onClick: () => setSelectedCustomer(record) })}
         />
       </Card>
+
+      <ModalAssignTransferred
+        customer={incoming?.customer ?? null}
+        initialStaffId={incoming?.staffId}
+        staffOptions={staffOptions.filter(
+          (o) => o.branchId === incoming?.customer.transferIn?.toBranchId,
+        )}
+        onClose={() => setIncoming(null)}
+        onDone={() => {
+          setIncoming(null);
+          loadData(params);
+        }}
+      />
 
       {/* MODAL CHI TIẾT */}
       <Modal
@@ -621,6 +671,10 @@ export default function CustomerManagementPage() {
                 ),
                 children: (
                   <div className="space-y-4 py-1">
+                    <TransferTicket
+                      transferIn={sel.transferIn}
+                      transferOut={sel.transferOut}
+                    />
                     <Descriptions bordered column={{ xs: 1, sm: 2 }} size="small">
                       <Descriptions.Item label="Họ tên" span={2}>
                         <Text strong>{sel.fullName}</Text>
@@ -658,8 +712,16 @@ export default function CustomerManagementPage() {
 
                     <Descriptions bordered column={1} size="small">
                       <Descriptions.Item label="Người giới thiệu">
-                        {sel.referrer?.fullName} ({sel.referrer?.username}) –{" "}
-                        {sel.referrer?.branch?.name || "Hệ thống"}
+                        {isPendingIncoming(sel) ? (
+                          <Text type="warning" italic>
+                            Chờ chọn lại khi phân công
+                          </Text>
+                        ) : (
+                          <>
+                            {sel.referrer?.fullName} ({sel.referrer?.username}) –{" "}
+                            {sel.referrer?.branch?.name || "Hệ thống"}
+                          </>
+                        )}
                       </Descriptions.Item>
                       <Descriptions.Item label="Nhân viên xử lý">
                         {sel.assignedTo ? (

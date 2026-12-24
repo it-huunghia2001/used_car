@@ -26,6 +26,10 @@ import {
 } from "@/lib/team-scope";
 import { sendMail, runInBackground } from "@/lib/mail-service";
 import {
+  assertNotTransferred,
+  TRANSFERRED_LOCK_MESSAGE,
+} from "@/lib/transfer-guard";
+import {
   contactActivityEmailTemplate,
   dealApprovalRequestEmailTemplate,
   dealResultEmailTemplate,
@@ -287,6 +291,7 @@ export async function requestPurchaseApproval(leadId: string, values: any) {
   }
 
   try {
+    await assertNotTransferred(db, leadId);
     const now = new Date();
 
     // 1. Chuẩn hóa dữ liệu kỹ thuật xe (Cho bảng LeadCar)
@@ -486,9 +491,14 @@ async function checkApprovalAccess(
 
   const act = await db.leadActivity.findUnique({
     where: { id: activityId },
-    select: { status: true, user: { select: { branchId: true } } },
+    select: {
+      status: true,
+      user: { select: { branchId: true } },
+      customer: { select: { status: true } },
+    },
   });
   if (!act) return "Không tìm thấy yêu cầu phê duyệt.";
+  if (act.customer.status === "TRANSFERRED") return TRANSFERRED_LOCK_MESSAGE;
   if (!["PENDING_DEAL_APPROVAL", "PENDING_LOSE_APPROVAL"].includes(act.status))
     return "Yêu cầu này đã được xử lý trước đó. Vui lòng tải lại trang.";
 
@@ -795,6 +805,7 @@ export async function processLeadStatusUpdate(
   const auth = await getCurrentUser();
   if (!auth) throw new Error("Unauthorized");
 
+  await assertNotTransferred(db, leadId);
   await db.customer.update({
     where: { id: leadId },
     data: {
@@ -893,6 +904,7 @@ export async function requestSaleApproval(
     if (!auth)
       throw new Error("Phiên làm việc hết hạn. Vui lòng đăng nhập lại.");
 
+    await assertNotTransferred(db, customerId);
     const now = new Date();
 
     const result = await db.$transaction(
@@ -1119,6 +1131,7 @@ export async function requestLoseApproval(
   if (!auth) throw new Error("Unauthorized");
 
   try {
+    await assertNotTransferred(db, customerId);
     // 1. LẤY THÔNG TIN CHI TIẾT (Để phục vụ gửi mail và kiểm tra điều kiện)
     const [customer, reason] = await Promise.all([
       db.customer.findUnique({
@@ -1328,6 +1341,8 @@ export async function updateCustomerStatusAction(
         ]);
 
         if (!customer) throw new Error("Customer not found");
+        if (customer.status === "TRANSFERRED")
+          throw new Error(TRANSFERRED_LOCK_MESSAGE);
 
         const maxLateMinutes = config?.maxLateMinutes || 30;
         let isLate = false;
@@ -1529,7 +1544,12 @@ export async function selfCreateCustomerAction(values: any) {
     const phones = [phone, phone2].filter(Boolean) as string[];
 
     const activeStatuses = {
-      notIn: [LeadStatus.DEAL_DONE, LeadStatus.CANCELLED, LeadStatus.LOSE],
+      notIn: [
+        LeadStatus.DEAL_DONE,
+        LeadStatus.CANCELLED,
+        LeadStatus.LOSE,
+        LeadStatus.TRANSFERRED,
+      ],
     };
 
     // 2. KIỂM TRA TRÙNG LẶP (SĐT chính + SĐT phụ so với cả phone và phone2)

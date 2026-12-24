@@ -66,6 +66,7 @@ const LEAD_STATUS_MAP: Record<string, { label: string; color: string }> = {
   CANCELLED: { label: "Đã hủy", color: "red" },
   LOSE: { label: "Mất KH", color: "volcano" },
   FROZEN: { label: "Đóng băng", color: "default" },
+  TRANSFERRED: { label: "Đã chuyển giao", color: "purple" },
   PENDING_LOSE_APPROVAL: { label: "Chờ duyệt mất", color: "magenta" },
   REJECTED_APPROVAL: { label: "Từ chối duyệt", color: "red" },
   PENDING_VIEW: { label: "Chờ xem xe", color: "lime" },

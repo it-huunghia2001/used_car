@@ -822,6 +822,35 @@ export const unfreezeAssignmentEmailTemplate = (data: {
   `;
 };
 
+const escapeHtml = (value: string) =>
+  value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+/** Báo cho quản lý chi nhánh nhận: có khách chuyển giao cần phân công */
+export const branchTransferEmailTemplate = (data: {
+  customerName: string;
+  customerPhone: string;
+  typeLabel: string;
+  summary: string;
+}) => `
+  <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 20px auto; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
+    <div style="background-color: #0050b3; padding: 22px; text-align: center; color: #ffffff;">
+      <h1 style="margin: 0; font-size: 20px;">Khách hàng chuyển giao</h1>
+    </div>
+    <div style="padding: 28px; color: #1e293b; font-size: 15px;">
+      <p>Chi nhánh của bạn vừa nhận khách <strong>${escapeHtml(data.customerName)}</strong>. Vui lòng chọn người giới thiệu và người phụ trách.</p>
+      <p>Số điện thoại: <strong>${escapeHtml(data.customerPhone)}</strong><br/>Nhu cầu: <strong>${escapeHtml(data.typeLabel)}</strong></p>
+      <div style="padding: 16px; background-color: #f0f9ff; border-radius: 8px; line-height: 1.7;">${escapeHtml(data.summary).replace(/\n/g, "<br/>")}</div>
+      <div style="text-align: center; margin-top: 26px;">
+        <a href="${process.env.NEXT_PUBLIC_APP_URL}/dashboard/customers" style="background-color: #0050b3; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold;">Phân công khách hàng</a>
+      </div>
+    </div>
+  </div>
+`;
+
 export const purchaseResultEmailTemplate = (data: {
   staffName: string;
   customerName: string;

@@ -4,6 +4,7 @@
 
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/session-server";
+import { redactCareLog } from "@/lib/branch-transfer";
 
 import { ReferralType } from "@prisma/client"; // Import Enum từ Prisma
 
@@ -80,15 +81,19 @@ export async function getMyReferralHistory(params: {
     });
 
     // Xử lý dữ liệu trước khi trả về UI
-    const processedData = referrals.map((item) => {
+    const processedData = redactCareLog(user, referrals).map((item) => {
       const isSuccess = item.status === "DEAL_DONE";
 
       let groupLabel = "Đang xử lý";
       if (isSuccess) groupLabel = "Thành công";
       if (
-        ["LOSE", "CANCELLED", "REJECTED_APPROVAL", "FROZEN"].includes(
-          item.status,
-        )
+        [
+          "LOSE",
+          "CANCELLED",
+          "REJECTED_APPROVAL",
+          "FROZEN",
+          "TRANSFERRED",
+        ].includes(item.status)
       ) {
         groupLabel = "Kết thúc/Từ chối";
       }

@@ -27,6 +27,7 @@ import {
 import { ModalTitle } from "@/components/workspace/ui";
 import dayjs from "dayjs";
 import { getLeadDetail } from "@/actions/profile-actions";
+import TransferTicket from "@/components/transfer/TransferTicket";
 import { updateFullLeadDetail } from "@/actions/lead-actions";
 import { useRouter } from "next/navigation";
 
@@ -245,7 +246,10 @@ export default function ModalDetailCustomer({
                   type="primary"
                   ghost
                   icon={<EditOutlined />}
-                  disabled={loading && !fullDetail}
+                  disabled={
+                    (loading && !fullDetail) ||
+                    customerData.status === "TRANSFERRED"
+                  }
                   onClick={() => setIsEditing(true)}
                 >
                   Chỉnh sửa hồ sơ
@@ -277,6 +281,11 @@ export default function ModalDetailCustomer({
             }
           />
         )}
+        <TransferTicket
+          transferIn={customerData.transferIn}
+          transferOut={customerData.transferOut}
+          className="mb-4"
+        />
         <Form form={form} layout="vertical">
           <Row gutter={[16, 16]}>
             {/* Cột trái: Thông tin xe */}

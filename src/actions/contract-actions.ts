@@ -5,6 +5,7 @@
 import dayjs from "@/lib/dayjs";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/session-server";
+import { assertNotTransferred } from "@/lib/transfer-guard";
 import { revalidatePath } from "next/cache";
 
 // --- HELPER: BIẾN ĐỔI DECIMAL/DATE SANG JSON THUẦN ---
@@ -179,6 +180,8 @@ export async function completeContractAction(contractId: string) {
           where: { id: contractId },
         });
         if (!contract) throw new Error("Hợp đồng không tồn tại");
+
+        await assertNotTransferred(tx, contract.customerId);
 
         // 2. Cập nhật Hợp đồng thành COMPLETED
         const updatedContract = await tx.contract.update({

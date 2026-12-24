@@ -5,6 +5,10 @@
 import { db } from "@/lib/db";
 import { serializeLead } from "@/lib/serialize";
 import { getCurrentUser } from "@/lib/session-server"; // Hàm đã tách ở bước trước
+import {
+  redactCareLog,
+  TRANSFER_TICKET_SELECT,
+} from "@/lib/branch-transfer";
 import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 
@@ -115,6 +119,8 @@ export async function getLeadDetail(customerId: string) {
           orderBy: { createdAt: "desc" },
         },
         leadCar: true,
+        transferIn: { select: TRANSFER_TICKET_SELECT },
+        transferOut: { select: TRANSFER_TICKET_SELECT },
         inspectorRef: {
           select: {
             fullName: true,
@@ -151,7 +157,7 @@ export async function getLeadDetail(customerId: string) {
 
     // Lưu ý: Trường tradeInModelId sẽ tự động có sẵn trong object 'lead'
     // mà không cần phải khai báo trong 'include'
-    return serializeLead(lead);
+    return serializeLead(redactCareLog(session, [lead])[0]);
   } catch (error) {
     console.error("🔥 Critical Error in getLeadDetail:", error);
     return null;

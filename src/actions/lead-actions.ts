@@ -3,6 +3,8 @@
 "use server";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/session-server";
+import { assertNotTransferred } from "@/lib/transfer-guard";
+import { canViewCareLog } from "@/lib/branch-transfer";
 import { revalidatePath } from "next/cache";
 
 // Lấy cấu hình duy nhất
@@ -120,6 +122,20 @@ export async function unfreezeLeadAction(customerId: string) {
 // 3. Lấy lịch sử chi tiết của một khách hàng
 export async function getCustomerHistoryAction(customerId: string) {
   try {
+    const auth = await getCurrentUser();
+    if (!auth) return { success: false, error: "Phiên đăng nhập hết hạn." };
+    const customer = await db.customer.findUnique({
+      where: { id: customerId },
+      select: { status: true, branchId: true },
+    });
+    if (!customer)
+      return { success: false, error: "Không tìm thấy khách hàng." };
+    if (!canViewCareLog(auth, customer))
+      return {
+        success: false,
+        error: "Chỉ chi nhánh giao và Admin được xem nhật ký này.",
+      };
+
     const activities = await db.leadActivity.findMany({
       where: { customerId },
       include: {
@@ -136,6 +152,7 @@ export async function getCustomerHistoryAction(customerId: string) {
 
 export async function updateLeadCarSpecs(customerId: string, data: any) {
   try {
+    await assertNotTransferred(db, customerId);
     // 1. Kiểm tra Customer có tồn tại không (Trong schema của bạn là Customer)
     const existingCustomer = await db.customer.findUnique({
       where: { id: customerId },
@@ -219,6 +236,7 @@ export async function updateLeadDetailAction(customerId: string, values: any) {
     } = values;
 
     await db.$transaction(async (tx) => {
+      await assertNotTransferred(tx, customerId);
       // 1. Cập nhật bảng Customer
       await tx.customer.update({
         where: { id: customerId },
@@ -292,6 +310,7 @@ export async function updateFullLeadDetail(customerId: string, values: any) {
     } = values;
 
     await db.$transaction(async (tx) => {
+      await assertNotTransferred(tx, customerId);
       // 1. Cập nhật bảng Customer
       const updatedCustomer = await tx.customer.update({
         where: { id: customerId },

@@ -223,6 +223,10 @@ model Customer {
   user      User?      @relation(fields: [userId], references: [id])
   contracts Contract[]
 
+  // --- CHUYỂN GIAO CHI NHÁNH ---
+  transferOut CustomerTransfer? @relation("TransferOut") // Hồ sơ cũ, đã chuyển đi
+  transferIn  CustomerTransfer? @relation("TransferIn") // Hồ sơ mới, nhận từ chi nhánh khác
+
   @@index([status])
   @@index([phone])
   @@index([phone2])
@@ -413,6 +417,40 @@ model LeadActivity {
   @@index([createdById]) // Tiện thể thêm index cho user tạo để sau này chạy báo cáo năng suất sale không bị chậm
 }
 
+/// Phiếu chuyển giao khách giữa hai chi nhánh. Là bản chụp tại thời điểm chuyển,
+/// lưu tên thay vì quan hệ để không đổi khi nhân viên / chi nhánh thay đổi. Không sửa sau khi tạo.
+model CustomerTransfer {
+  id String @id @default(cuid())
+
+  fromCustomerId String   @unique
+  fromCustomer   Customer @relation("TransferOut", fields: [fromCustomerId], references: [id], onDelete: Restrict)
+  toCustomerId   String   @unique
+  toCustomer     Customer @relation("TransferIn", fields: [toCustomerId], references: [id], onDelete: Restrict)
+
+  fromBranchId   String
+  fromBranchName String
+  toBranchId     String
+  toBranchName   String
+
+  transferredById   String
+  transferredByName String
+  transferredAt     DateTime @default(now())
+  reason            String   @db.Text
+
+  previousStatus       LeadStatus
+  frozenAt             DateTime?
+  frozenReason         String?    @db.Text
+  previousAssigneeId   String?
+  previousAssigneeName String?
+  previousReferrerId   String?
+  previousReferrerName String?
+  careCount            Int        @default(0)
+  lastCareAt           DateTime?
+
+  @@index([fromBranchId, transferredAt])
+  @@index([toBranchId, transferredAt])
+}
+
 model LeadReason {
   id         String         @id @default(cuid())
   content    String         @unique
@@ -588,6 +626,7 @@ enum LeadStatus {
   PENDING_LOSE_APPROVAL
   REJECTED_APPROVAL
   PENDING_VIEW
+  TRANSFERRED // Đã chuyển giao sang chi nhánh khác (hồ sơ khóa, chỉ để đối chiếu)
 }
 
 enum CarStatus {

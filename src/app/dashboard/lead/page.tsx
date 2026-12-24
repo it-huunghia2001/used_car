@@ -82,6 +82,7 @@ const STATUS_CHIPS = [
   "DEAL_DONE",
   "LOSE",
   "FROZEN",
+  "TRANSFERRED",
   "CANCELLED",
 ];
 
@@ -135,6 +136,8 @@ export default function LeadsPage() {
   // Có được xóa khách này không (server vẫn kiểm tra lại)
   const canDelete = (lead: any) =>
     !!ctx &&
+    !lead.transferIn &&
+    !lead.transferOut &&
     (ctx.canDeleteAny ||
       (ctx.canDeleteOwnBranch && !!ctx.branchId && lead.branchId === ctx.branchId));
 
