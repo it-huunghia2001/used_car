@@ -17,7 +17,7 @@ type History = Awaited<ReturnType<typeof getCustomerHistoryAction>>["data"];
 
 const PAGE_SIZE = 10;
 
-/** Hồ sơ đã chuyển sang chi nhánh khác: chỉ tra cứu, kèm toàn bộ nhật ký cũ */
+/** Hồ sơ đã chuyển giao hoặc được giới thiệu lại ở chi nhánh khác: chỉ tra cứu, kèm toàn bộ nhật ký cũ */
 export default function TransferredLeadsTab() {
   const [msg, msgCtx] = message.useMessage();
   const [rows, setRows] = useState<Row[]>([]);
@@ -96,11 +96,17 @@ export default function TransferredLeadsTab() {
         <div className="text-xs leading-5">
           <div className="text-gray-500">Từ: {r.fromBranchName}</div>
           <div className="font-medium">Đến: {r.toBranchName}</div>
+          <Tag
+            color={r.kind === "RE_REFERRAL" ? "orange" : "purple"}
+            className="m-0! mt-1!"
+          >
+            {r.kind === "RE_REFERRAL" ? "Giới thiệu lại" : "Chuyển giao"}
+          </Tag>
         </div>
       ),
     },
     {
-      title: "Thời điểm / Người chuyển",
+      title: "Thời điểm / Người thực hiện",
       key: "when",
       width: 180,
       render: (_, r) => (
@@ -116,7 +122,7 @@ export default function TransferredLeadsTab() {
       width: 150,
       render: (_, r) => r.previousAssigneeName || "Chưa giao",
     },
-    { title: "Lý do chuyển", dataIndex: "reason", ellipsis: true },
+    { title: "Lý do", dataIndex: "reason", ellipsis: true },
     {
       title: "Thao tác",
       key: "action",
@@ -151,7 +157,7 @@ export default function TransferredLeadsTab() {
         loading={loading}
         scroll={{ x: 1050 }}
         locale={{
-          emptyText: <Empty description="Chưa có khách nào được chuyển giao" />,
+          emptyText: <Empty description="Chưa có khách nào sang chi nhánh khác" />,
         }}
         pagination={{
           current: page,

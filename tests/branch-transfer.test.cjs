@@ -48,6 +48,7 @@ test("ghi chú nội bộ khi duyệt đóng không lọt sang chi nhánh nhận
 
 test("nội dung chuyển giao đủ thông tin, theo giờ Việt Nam", () => {
   const ticket = {
+    kind: "TRANSFER",
     fromBranchName: "Bình Dương",
     toBranchName: "Mỹ Phước",
     transferredByName: "Nguyễn Văn A",
@@ -68,4 +69,21 @@ test("nội dung chuyển giao đủ thông tin, theo giờ Việt Nam", () => {
     "7 lần", "Chưa có", "Khách ở gần Mỹ Phước",
   ]) assert.ok(to.includes(s), s);
   assert.ok(t.transferNote(ticket, "FROM").includes("sang Mỹ Phước"));
+
+  const again = { ...ticket, kind: "RE_REFERRAL" };
+  const from = t.transferNote(again, "FROM");
+  assert.ok(from.includes("giới thiệu lại tại Mỹ Phước"));
+  assert.ok(from.includes("người giới thiệu Nguyễn Văn A"));
+  assert.ok(!from.includes("Lý do chuyển"));
+  assert.ok(t.transferNote(again, "TO").includes("Từng đóng băng tại Bình Dương"));
+});
+
+test("chỉ giới thiệu lại khách đóng băng ở chi nhánh khác, cùng nhóm nhu cầu", () => {
+  const old = { status: "FROZEN", branchId: "A", type: "SELL" };
+  assert.equal(t.canReRefer(old, { branchId: "B", type: "VALUATION" }), true);
+  assert.equal(t.canReRefer(old, { branchId: "A", type: "SELL" }), false);
+  assert.equal(t.canReRefer(old, { branchId: "B", type: "BUY" }), false);
+  assert.equal(t.canReRefer(old, { branchId: null, type: "SELL" }), false);
+  assert.equal(t.canReRefer({ ...old, status: "CONTACTED" }, { branchId: "B", type: "SELL" }), false);
+  assert.equal(t.canReRefer({ ...old, branchId: null }, { branchId: "B", type: "SELL" }), false);
 });

@@ -25,6 +25,8 @@ import {
   type WorkModule,
 } from "@/lib/team-scope";
 import { sendMail, runInBackground } from "@/lib/mail-service";
+import { canReRefer } from "@/lib/branch-transfer";
+import { lockReReferred, notifyReReferred } from "@/lib/transfer-record";
 import {
   assertNotTransferred,
   TRANSFERRED_LOCK_MESSAGE,
@@ -1558,40 +1560,73 @@ export async function selfCreateCustomerAction(values: any) {
       { phone2: { in: phones } },
     ];
 
+    // Khách đóng băng ở chi nhánh KHÁC được thêm lại như khách mới; hồ sơ cũ sẽ bị khóa
+    const frozenElsewhereIds: string[] = [];
+    const pickBlocking = <
+      T extends {
+        id: string;
+        status: string;
+        branchId: string | null;
+        type: string;
+      },
+    >(
+      rows: T[],
+    ) => {
+      const blocking: T[] = [];
+      for (const c of rows) {
+        if (canReRefer(c, { branchId: auth.branchId, type: values.type }))
+          frozenElsewhereIds.push(c.id);
+        else blocking.push(c);
+      }
+      return blocking[0];
+    };
+    const isFrozenHere = (c: { status: string; branchId: string | null }) =>
+      c.status === "FROZEN" && !!c.branchId && c.branchId === auth.branchId;
+    const frozenHereMessage =
+      "đang đóng băng tại chi nhánh của bạn. Hãy nhờ quản lý rã băng để tiếp tục chăm sóc.";
+
     if (values.type === "BUY") {
       // LUỒNG MUA: chỉ so với khách BUY khác
-      const duplicate = await db.customer.findFirst({
-        where: { OR: phoneConditions, type: "BUY", status: activeStatuses },
-      });
+      const duplicate = pickBlocking(
+        await db.customer.findMany({
+          where: { OR: phoneConditions, type: "BUY", status: activeStatuses },
+        }),
+      );
       if (duplicate) {
         const matched = phones.find(
           (p) => p === duplicate.phone || p === duplicate.phone2,
         );
         return {
           success: false,
-          error: `SĐT ${matched} đang có yêu cầu MUA XE.`,
+          error: isFrozenHere(duplicate)
+            ? `SĐT ${matched} ${frozenHereMessage}`
+            : `SĐT ${matched} đang có yêu cầu MUA XE.`,
         };
       }
     } else {
       // LUỒNG BÁN / ĐỔI / ĐỊNH GIÁ: check SĐT (chính + phụ) và biển số
-      const duplicate = await db.customer.findFirst({
-        where: {
-          OR: [
-            { AND: [{ OR: phoneConditions }, { type: { not: "BUY" } }] },
-            ...(cleanPlate ? [{ licensePlate: cleanPlate }] : []),
-          ],
-          status: activeStatuses,
-        },
-      });
+      const duplicate = pickBlocking(
+        await db.customer.findMany({
+          where: {
+            OR: [
+              { AND: [{ OR: phoneConditions }, { type: { not: "BUY" } }] },
+              ...(cleanPlate ? [{ licensePlate: cleanPlate }] : []),
+            ],
+            status: activeStatuses,
+          },
+        }),
+      );
       if (duplicate) {
         const matched = phones.find(
           (p) => p === duplicate.phone || p === duplicate.phone2,
         );
         return {
           success: false,
-          error: matched
-            ? `SĐT ${matched} đang có yêu cầu đang xử lý.`
-            : `Biển số ${cleanPlate} đang được xử lý.`,
+          error: isFrozenHere(duplicate)
+            ? `${matched ? `SĐT ${matched}` : `Biển số ${cleanPlate}`} ${frozenHereMessage}`
+            : matched
+              ? `SĐT ${matched} đang có yêu cầu đang xử lý.`
+              : `Biển số ${cleanPlate} đang được xử lý.`,
         };
       }
     }
@@ -1604,7 +1639,7 @@ export async function selfCreateCustomerAction(values: any) {
     }
 
     // 3. TRANSACTION LƯU DỮ LIỆU
-    const result = await db.$transaction(async (tx) => {
+    const { result, reReferred } = await db.$transaction(async (tx) => {
       const now = new Date();
 
       // ÉP KIỂU SỐ THÀNH CHUỖI ĐỂ TRÁNH LỖI PRISMA
@@ -1710,9 +1745,26 @@ export async function selfCreateCustomerAction(values: any) {
 
       revalidatePath("/dashboard/assigned-tasks");
       revalidatePath("/dashboard/my-referrals");
+      revalidatePath("/dashboard/frozen-leads");
 
-      return { success: true, data: JSON.parse(JSON.stringify(customer)) };
-    });
+      const reReferred = frozenElsewhereIds.length
+        ? await lockReReferred(tx, {
+            frozenIds: frozenElsewhereIds,
+            toCustomerId: customer.id,
+            toBranchId: auth.branchId!,
+            referrerId: auth.id,
+          })
+        : [];
+
+      return {
+        result: {
+          success: true,
+          data: JSON.parse(JSON.stringify(customer)),
+        },
+        reReferred,
+      };
+    }, { timeout: 20000 });
+    notifyReReferred(reReferred);
 
     if (result.success) {
       // Gửi mail chạy nền, không bắt nhân viên chờ SMTP

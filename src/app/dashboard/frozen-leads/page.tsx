@@ -304,7 +304,7 @@ export default function FrozenLeadsPage() {
             },
             {
               key: "transferred",
-              label: "Đã chuyển giao",
+              label: "Đã sang chi nhánh khác",
               children: <TransferredLeadsTab />,
             },
           ]}

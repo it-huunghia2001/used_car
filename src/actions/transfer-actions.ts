@@ -15,11 +15,15 @@ import {
   transferNote,
   TRANSFER_TICKET_SELECT,
 } from "@/lib/branch-transfer";
+import {
+  claimFrozen,
+  FROZEN_SNAPSHOT_INCLUDE,
+  saveTicket,
+  snapshotFrozen,
+  TransferError,
+} from "@/lib/transfer-record";
 
 const MAX_REASON = 1000;
-
-/** Lỗi nghiệp vụ: thông điệp được phép hiển thị cho người dùng */
-class TransferError extends Error {}
 
 const json = (v: Prisma.JsonValue | null) =>
   v === null ? undefined : (v as Prisma.InputJsonValue);
@@ -75,16 +79,8 @@ export async function transferCustomerAction(input: {
         const old = await tx.customer.findUnique({
           where: { id: customerId },
           include: {
-            branch: { select: { name: true } },
-            assignedTo: { select: { fullName: true, username: true } },
-            referrer: { select: { fullName: true, username: true } },
+            ...FROZEN_SNAPSHOT_INCLUDE,
             leadCar: true,
-            activities: {
-              where: { status: "FROZEN" },
-              orderBy: { createdAt: "desc" },
-              take: 1,
-              include: { reason: { select: { content: true } } },
-            },
           },
         });
         if (!old) throw new TransferError("Không tìm thấy khách hàng.");
@@ -131,18 +127,11 @@ export async function transferCustomerAction(input: {
             "Chi nhánh nhận đang xử lý khách có cùng số điện thoại này.",
           );
 
-        // Giành quyền xử lý: hai người cùng bấm thì chỉ một lượt thành công
-        const claimed = await tx.customer.updateMany({
-          where: { id: customerId, status: "FROZEN", branchId: old.branchId },
-          data: { status: "TRANSFERRED" },
-        });
-        if (claimed.count !== 1)
-          throw new TransferError(
-            "Hồ sơ không còn ở trạng thái đóng băng. Vui lòng tải lại danh sách.",
-          );
+        await claimFrozen(tx, old);
 
         const now = new Date();
         const ticket = {
+          kind: "TRANSFER" as const,
           fromBranchId: old.branchId,
           fromBranchName: old.branch.name.trim(),
           toBranchId,
@@ -151,17 +140,7 @@ export async function transferCustomerAction(input: {
           transferredByName: auth.fullName || auth.username,
           transferredAt: now,
           reason,
-          previousStatus: old.status,
-          frozenAt: old.lastFrozenAt ?? old.activities[0]?.createdAt ?? null,
-          frozenReason: old.activities[0]?.reason?.content || "Quá hạn xử lý",
-          previousAssigneeId: old.assignedToId,
-          previousAssigneeName:
-            old.assignedTo?.fullName || old.assignedTo?.username || null,
-          previousReferrerId: old.referrerId,
-          previousReferrerName:
-            old.referrer.fullName || old.referrer.username || null,
-          careCount: old.contactCount,
-          lastCareAt: old.lastContactAt,
+          ...snapshotFrozen(old),
         };
 
         // Thông số xe được chép sang; số hợp đồng, giá chốt, ghi chú nội bộ thì không
@@ -245,26 +224,7 @@ export async function transferCustomerAction(input: {
           select: { id: true },
         });
 
-        await tx.customerTransfer.create({
-          data: {
-            ...ticket,
-            fromCustomerId: customerId,
-            toCustomerId: created.id,
-          },
-        });
-        await tx.leadActivity.create({
-          data: {
-            customerId,
-            status: "TRANSFERRED",
-            note: transferNote(ticket, "FROM"),
-            createdById: auth.id,
-            createdAt: now,
-          },
-        });
-        await tx.task.updateMany({
-          where: { customerId, status: "PENDING" },
-          data: { status: "CANCELLED" },
-        });
+        await saveTicket(tx, ticket, customerId, created.id);
 
         return {
           ticket,

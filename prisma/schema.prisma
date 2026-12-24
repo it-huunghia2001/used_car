@@ -422,10 +422,13 @@ model LeadActivity {
 model CustomerTransfer {
   id String @id @default(cuid())
 
+  kind TransferKind @default(TRANSFER)
+
   fromCustomerId String   @unique
   fromCustomer   Customer @relation("TransferOut", fields: [fromCustomerId], references: [id], onDelete: Restrict)
-  toCustomerId   String   @unique
-  toCustomer     Customer @relation("TransferIn", fields: [toCustomerId], references: [id], onDelete: Restrict)
+  // Trống khi một lần giới thiệu lại khóa nhiều hồ sơ cũ (chỉ phiếu đầu gắn với hồ sơ mới)
+  toCustomerId   String?   @unique
+  toCustomer     Customer? @relation("TransferIn", fields: [toCustomerId], references: [id], onDelete: Restrict)
 
   fromBranchId   String
   fromBranchName String
@@ -449,6 +452,11 @@ model CustomerTransfer {
 
   @@index([fromBranchId, transferredAt])
   @@index([toBranchId, transferredAt])
+}
+
+enum TransferKind {
+  TRANSFER // Quản lý chủ động chuyển giao
+  RE_REFERRAL // Khách đóng băng được chi nhánh khác giới thiệu lại
 }
 
 model LeadReason {

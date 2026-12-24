@@ -91,7 +91,9 @@ interface CustomerData {
 
 /** Khách nhận từ chi nhánh khác, chưa phân công: người giới thiệu chỉ là giá trị tạm */
 const isPendingIncoming = (c: CustomerData) =>
-  !!c.transferIn && !c.assignedToId && c.status !== "TRANSFERRED";
+  c.transferIn?.kind === "TRANSFER" &&
+  !c.assignedToId &&
+  c.status !== "TRANSFERRED";
 
 // ================== Cấu hình hiển thị ==================
 const TYPE_CONFIG: Record<string, { label: string; color: string }> = {
@@ -371,7 +373,9 @@ export default function CustomerManagementPage() {
               title={`Từ ${r.transferIn.fromBranchName} lúc ${dayjs(r.transferIn.transferredAt).format("HH:mm DD/MM/YYYY")}`}
             >
               <Tag color="purple" className="m-0! w-fit">
-                Khách chuyển giao
+                {r.transferIn.kind === "RE_REFERRAL"
+                  ? "Khách giới thiệu lại"
+                  : "Khách chuyển giao"}
               </Tag>
             </Tooltip>
           )}

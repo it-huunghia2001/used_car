@@ -9,6 +9,7 @@ type Viewer = {
 };
 
 export type TransferTicketData = {
+  kind: "TRANSFER" | "RE_REFERRAL";
   fromBranchName: string;
   toBranchName: string;
   transferredByName: string;
@@ -28,6 +29,7 @@ export type TransferTicketData = {
  * Cố ý KHÔNG có fromCustomerId: bên nhận không được lần ngược về hồ sơ cũ.
  */
 export const TRANSFER_TICKET_SELECT = {
+  kind: true,
   fromBranchName: true,
   toBranchId: true,
   toBranchName: true,
@@ -51,6 +53,23 @@ export function hasGlobalAccess(user: Viewer) {
 export function canTransfer(user: Viewer, branchId: string | null) {
   if (hasGlobalAccess(user)) return true;
   return user.role === "MANAGER" && !!branchId && user.branchId === branchId;
+}
+
+/**
+ * Khách đang đóng băng ở chi nhánh khác thì được giới thiệu lại như khách mới.
+ * Phải cùng nhóm nhu cầu (mua, hoặc bán / đổi / định giá) để không khóa nhầm hồ sơ khác.
+ */
+export function canReRefer(
+  old: { status: string; branchId: string | null; type: string },
+  incoming: { branchId?: string | null; type: string },
+) {
+  return (
+    old.status === "FROZEN" &&
+    !!old.branchId &&
+    !!incoming.branchId &&
+    old.branchId !== incoming.branchId &&
+    (old.type === "BUY") === (incoming.type === "BUY")
+  );
 }
 
 /** Nhật ký của hồ sơ đã chuyển giao: chỉ bên giao và Admin được xem */
@@ -86,15 +105,21 @@ export function formatVN(value: Date | string | null | undefined) {
 
 /** Nội dung ghi vào nhật ký của cả hai hồ sơ */
 export function transferNote(t: TransferTicketData, side: "FROM" | "TO") {
-  return [
-    side === "FROM"
+  const again = t.kind === "RE_REFERRAL";
+  const title = again
+    ? side === "FROM"
+      ? `[GIỚI THIỆU LẠI] Khách đã được giới thiệu lại tại ${t.toBranchName}.`
+      : `[KHÁCH GIỚI THIỆU LẠI] Từng đóng băng tại ${t.fromBranchName}.`
+    : side === "FROM"
       ? `[CHUYỂN GIAO] Đã chuyển khách sang ${t.toBranchName}.`
-      : `[KHÁCH CHUYỂN GIAO] Nhận từ ${t.fromBranchName}.`,
-    `Thời điểm: ${formatVN(t.transferredAt)}, bởi ${t.transferredByName}`,
-    `Trạng thái trước khi chuyển: Đóng băng từ ${formatVN(t.frozenAt)} (${t.frozenReason || "Không rõ lý do"})`,
+      : `[KHÁCH CHUYỂN GIAO] Nhận từ ${t.fromBranchName}.`;
+  return [
+    title,
+    `Thời điểm: ${formatVN(t.transferredAt)}, ${again ? "người giới thiệu" : "bởi"} ${t.transferredByName}`,
+    `Trạng thái trước đó: Đóng băng từ ${formatVN(t.frozenAt)} (${t.frozenReason || "Không rõ lý do"})`,
     `Người phụ trách cũ: ${t.previousAssigneeName || "Chưa giao"}`,
     `Người giới thiệu cũ: ${t.previousReferrerName || "Không rõ"}`,
     `Đã chăm sóc: ${t.careCount} lần, gần nhất: ${formatVN(t.lastCareAt)}`,
-    `Lý do chuyển: ${t.reason}`,
+    ...(again ? [] : [`Lý do chuyển: ${t.reason}`]),
   ].join("\n");
 }

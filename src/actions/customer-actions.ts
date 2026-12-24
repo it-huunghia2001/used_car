@@ -21,7 +21,9 @@ import {
   assertNotTransferred,
   TRANSFERRED_LOCK_MESSAGE,
 } from "@/lib/transfer-guard";
+import { lockReReferred, notifyReReferred } from "@/lib/transfer-record";
 import {
+  canReRefer,
   redactCareLog,
   TRANSFER_TICKET_SELECT,
 } from "@/lib/branch-transfer";
@@ -102,6 +104,15 @@ export async function createCustomerAction(rawData: any) {
     // [MỚI] Xác định người giới thiệu thực sự của khách này
     const actualReferrerId: string = data.referrerId || auth.id;
 
+    // Chi nhánh tiếp nhận khách là chi nhánh của người giới thiệu
+    const referrer = await db.user.findUnique({
+      where: { id: auth.id },
+      select: { branchId: true },
+    });
+
+    if (!referrer?.branchId)
+      throw new Error("Không thể xác định chi nhánh người giới thiệu.");
+
     // 2. KIỂM TRA TRÙNG LẶP RIÊNG BIỆT (PHÂN LUỒNG MUA VÀ BÁN)
     const activeStatuses = {
       notIn: [
@@ -133,8 +144,19 @@ export async function createCustomerAction(rawData: any) {
             },
           });
 
+    // Khách đóng băng ở chi nhánh KHÁC: được giới thiệu lại như khách mới,
+    // các hồ sơ cũ sẽ bị khóa để đối chiếu (không ghi đè lên hồ sơ cũ).
+    const frozenElsewhereIds = duplicates
+      .filter((c) =>
+        canReRefer(c, { branchId: referrer.branchId, type: data.type }),
+      )
+      .map((c) => c.id);
+    const remaining = duplicates.filter(
+      (c) => !frozenElsewhereIds.includes(c.id),
+    );
+
     // Có hồ sơ đang xử lý bình thường (không trễ) -> chặn
-    const blocking = duplicates.find((c) => !c.isLate);
+    const blocking = remaining.find((c) => !c.isLate);
     if (blocking) {
       const matchedPhone = phones.find(
         (p) => p === blocking.phone || p === blocking.phone2,
@@ -144,17 +166,22 @@ export async function createCustomerAction(rawData: any) {
         : `Biển số ${cleanPlate}`;
       return {
         success: false,
-        error: `${identity} hiện đang có yêu cầu đang xử lý trên hệ thống.`,
+        error:
+          blocking.status === "FROZEN" &&
+          blocking.branchId === referrer.branchId
+            ? `${identity} đang đóng băng tại chi nhánh của bạn. Hãy nhờ quản lý rã băng để tiếp tục chăm sóc.`
+            : `${identity} hiện đang có yêu cầu đang xử lý trên hệ thống.`,
       };
     }
 
     // Chỉ còn hồ sơ bị trễ -> cho tái sinh
-    let existingCustomer = duplicates.find((c) => c.isLate) ?? null;
+    let existingCustomer = remaining.find((c) => c.isLate) ?? null;
 
     if (data.type === "BUY") {
       // LUỒNG MUA: Chỉ so sánh Số điện thoại + loại BUY
       existingCustomer = await db.customer.findFirst({
         where: {
+          id: { notIn: frozenElsewhereIds },
           phone: data.phone,
           type: "BUY",
           status: activeStatuses,
@@ -165,6 +192,7 @@ export async function createCustomerAction(rawData: any) {
       if (cleanPlate) {
         existingCustomer = await db.customer.findFirst({
           where: {
+            id: { notIn: frozenElsewhereIds },
             licensePlate: cleanPlate,
             type: { not: "BUY" },
             status: activeStatuses,
@@ -185,15 +213,7 @@ export async function createCustomerAction(rawData: any) {
       }
     }
 
-    // 3. XÁC ĐỊNH CHI NHÁNH & PHÂN BỔ NHÂN VIÊN
-    const referrer = await db.user.findUnique({
-      where: { id: auth.id },
-      select: { branchId: true },
-    });
-
-    if (!referrer?.branchId)
-      throw new Error("Không thể xác định chi nhánh người giới thiệu.");
-
+    // 3. PHÂN BỔ NHÂN VIÊN
     let assignedStaffId: string | null = null;
     let assignmentLog = "";
 
@@ -281,7 +301,7 @@ export async function createCustomerAction(rawData: any) {
     }
 
     // 4. TRANSACTION: LƯU DỮ LIỆU
-    const result = await db.$transaction(async (tx) => {
+    const { customer: result, reReferred } = await db.$transaction(async (tx) => {
       const config = await tx.leadSetting.findFirst();
       const maxLate = config?.maxLateMinutes || 30;
 
@@ -413,8 +433,16 @@ export async function createCustomerAction(rawData: any) {
         });
       }
 
-      return customer;
-    });
+      const reReferred = await lockReReferred(tx, {
+        frozenIds: frozenElsewhereIds,
+        toCustomerId: customer.id,
+        toBranchId: referrer.branchId!,
+        referrerId: actualReferrerId,
+      });
+
+      return { customer, reReferred };
+    }, { timeout: 20000 });
+    notifyReReferred(reReferred);
 
     // 5. GỬI EMAIL THÔNG BÁO (NGOÀI TRANSACTION ĐỂ TRÁNH BLOCK DB)
     if (result) {
@@ -527,6 +555,7 @@ export async function createCustomerAction(rawData: any) {
 
     revalidatePath("/dashboard/customers");
     revalidatePath("/dashboard/referrals/new");
+    revalidatePath("/dashboard/frozen-leads");
 
     return { success: true, data: JSON.parse(JSON.stringify(result)) };
   } catch (error: any) {
@@ -607,7 +636,7 @@ export async function assignCustomerAction(
         status: true,
         branchId: true,
         assignedToId: true,
-        transferIn: { select: { id: true } },
+        transferIn: { select: { kind: true } },
       },
     });
     if (!customer) return { success: false, error: "Không tìm thấy khách hàng." };
@@ -617,7 +646,7 @@ export async function assignCustomerAction(
     // Khách nhận từ chi nhánh khác: lần phân công đầu tiên do quản lý bên nhận
     // thực hiện và bắt buộc chọn lại người giới thiệu.
     let newReferrer: { id: string; fullName: string | null } | null = null;
-    if (customer.transferIn && !customer.assignedToId) {
+    if (customer.transferIn?.kind === "TRANSFER" && !customer.assignedToId) {
       const isGlobal =
         currentUser.role === "ADMIN" || !!currentUser.isGlobalManager;
       if (!isGlobal && currentUser.branchId !== customer.branchId)

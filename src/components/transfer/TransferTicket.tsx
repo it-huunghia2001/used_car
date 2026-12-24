@@ -18,6 +18,7 @@ export default function TransferTicket({
 }) {
   const t = transferOut || transferIn;
   if (!t) return null;
+  const again = t.kind === "RE_REFERRAL";
 
   return (
     <div
@@ -25,9 +26,13 @@ export default function TransferTicket({
     >
       <div className="mb-2 text-sm font-semibold text-purple-800">
         <SwapOutlined className="mr-2" />
-        {transferOut
-          ? `Đã chuyển giao sang ${t.toBranchName}`
-          : `Khách chuyển giao từ ${t.fromBranchName}`}
+        {again
+          ? transferOut
+            ? `Đã được giới thiệu lại tại ${t.toBranchName}`
+            : `Khách giới thiệu lại, từng đóng băng tại ${t.fromBranchName}`
+          : transferOut
+            ? `Đã chuyển giao sang ${t.toBranchName}`
+            : `Khách chuyển giao từ ${t.fromBranchName}`}
       </div>
       <Descriptions
         bordered
@@ -36,7 +41,11 @@ export default function TransferTicket({
         className="bg-white"
         items={[
           { key: "at", label: "Thời điểm", children: formatVN(t.transferredAt) },
-          { key: "by", label: "Người chuyển", children: t.transferredByName },
+          {
+            key: "by",
+            label: again ? "Người giới thiệu mới" : "Người chuyển",
+            children: t.transferredByName,
+          },
           {
             key: "status",
             label: "Trạng thái trước",
@@ -61,12 +70,18 @@ export default function TransferTicket({
           },
           { key: "count", label: "Đã chăm sóc", children: `${t.careCount} lần` },
           { key: "last", label: "Gần nhất", children: formatVN(t.lastCareAt) },
-          {
-            key: "reason",
-            label: "Lý do chuyển",
-            span: "filled",
-            children: <span className="whitespace-pre-wrap">{t.reason}</span>,
-          },
+          ...(again
+            ? []
+            : [
+                {
+                  key: "reason",
+                  label: "Lý do chuyển",
+                  span: "filled" as const,
+                  children: (
+                    <span className="whitespace-pre-wrap">{t.reason}</span>
+                  ),
+                },
+              ]),
         ]}
       />
     </div>

@@ -851,6 +851,26 @@ export const branchTransferEmailTemplate = (data: {
   </div>
 `;
 
+/** Báo cho quản lý chi nhánh cũ: khách đóng băng đã được giới thiệu ở chi nhánh khác */
+export const reReferralEmailTemplate = (data: {
+  customerName: string;
+  toBranchName: string;
+  summary: string;
+}) => `
+  <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 20px auto; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
+    <div style="background-color: #0050b3; padding: 22px; text-align: center; color: #ffffff;">
+      <h1 style="margin: 0; font-size: 20px;">Khách đóng băng được giới thiệu lại</h1>
+    </div>
+    <div style="padding: 28px; color: #1e293b; font-size: 15px;">
+      <p>Khách <strong>${escapeHtml(data.customerName)}</strong> đã được giới thiệu lại tại <strong>${escapeHtml(data.toBranchName)}</strong>. Hồ sơ tại chi nhánh của bạn không rã băng được nữa, nhưng vẫn còn đầy đủ để đối chiếu.</p>
+      <div style="padding: 16px; background-color: #f0f9ff; border-radius: 8px; line-height: 1.7;">${escapeHtml(data.summary).replace(/\n/g, "<br/>")}</div>
+      <div style="text-align: center; margin-top: 26px;">
+        <a href="${process.env.NEXT_PUBLIC_APP_URL}/dashboard/frozen-leads" style="background-color: #0050b3; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold;">Xem hồ sơ đối chiếu</a>
+      </div>
+    </div>
+  </div>
+`;
+
 export const purchaseResultEmailTemplate = (data: {
   staffName: string;
   customerName: string;
