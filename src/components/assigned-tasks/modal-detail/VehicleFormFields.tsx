@@ -47,6 +47,7 @@ import {
   CloudUploadOutlined,
   LoadingOutlined,
 } from "@ant-design/icons";
+import { compressImage } from "@/lib/image-compress";
 
 const { Text, Title } = Typography;
 
@@ -462,9 +463,10 @@ export const VehicleFormFields = ({
       async (options: any) => {
         const { file, onSuccess, onError, onProgress } = options;
 
-        const isLt10M = file.size / 1024 / 1024 < 10;
-        if (!isLt10M) {
-          message.error("File không được vượt quá 10MB!");
+        // Ảnh gốc được phép lớn hơn vì sẽ được nén trước khi tải lên
+        const maxOriginalMB = file.type?.startsWith("image/") ? 30 : 10;
+        if (file.size / 1024 / 1024 >= maxOriginalMB) {
+          message.error(`File không được vượt quá ${maxOriginalMB}MB!`);
           onError(new Error("File quá lớn"));
           return;
         }
@@ -483,13 +485,20 @@ export const VehicleFormFields = ({
         setter((prev) => [...prev, placeholder]);
 
         try {
+          // Nén ảnh (WebP, ≤1600px) để giảm dung lượng lưu trên R2.
+          // `file` gốc vẫn giữ uid để cập nhật đúng dòng trong danh sách.
+          const uploadFile = await compressImage(file);
+          if (uploadFile.size / 1024 / 1024 >= 10) {
+            throw new Error("File sau khi nén vẫn vượt quá 10MB");
+          }
+
           const res = await fetch("/api/uploadFile", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              fileName: file.name,
-              fileType: file.type,
-              fileSize: file.size,
+              fileName: uploadFile.name,
+              fileType: uploadFile.type,
+              fileSize: uploadFile.size,
             }),
           });
           if (!res.ok)
@@ -536,8 +545,8 @@ export const VehicleFormFields = ({
               reject(new Error("Network error")),
             );
             xhr.open("PUT", uploadUrl);
-            xhr.setRequestHeader("Content-Type", file.type);
-            xhr.send(file);
+            xhr.setRequestHeader("Content-Type", uploadFile.type);
+            xhr.send(uploadFile);
           });
         } catch (err: any) {
           setter((prev) =>
